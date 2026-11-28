@@ -1,0 +1,4 @@
+FROM scratch
+COPY diorama-http-activation /activation
+USER 65532:65532
+ENTRYPOINT ["/activation"]

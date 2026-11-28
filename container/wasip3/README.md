@@ -7,10 +7,29 @@ Wasmtime is not linked into Diorama.
 
 Managed containerd configuration enables the handler only when the executable is
 installed. Diorama also registers the `wasmtime` RuntimeClass when a connected
-CRI runtime advertises that handler. Use `runtimeClassName: wasmtime` for WASI 0.3 command components.
-Core modules (including P1) and P2 components are rejected. This runtime hosts
-`wasi:cli/run@0.3.0` commands, including programs that open TCP sockets; it does
-not host `wasi:http` incoming-handler components.
+CRI runtime advertises that handler. Use `runtimeClassName: wasmtime` for WASI 0.3 components.
+The shim calls `wasi:cli/run@0.3.x` for commands. For components exporting
+`wasi:http/handler@0.3.x`, it hosts HTTP/1.1 directly on the pod network. A
+component exporting both interfaces runs as a command.
+
+### Deploy an HTTP handler
+
+Package the HTTP component with the same CLI and registry as a command:
+
+```sh
+dioramactl wasm deploy wasi_http.wasm -o ./out --name wasi-http --kind deployment --port 8080
+kubectl get --raw /api/v1/namespaces/default/services/http:wasi-http:8080/proxy/
+```
+
+The listener defaults to `0.0.0.0:8080`. For handwritten manifests, set
+`WASMTIME_HTTP_PROXY_SOCKET_ADDR` to the pod listen address and match the
+Service target port. The CLI sets these together. Each request receives a fresh
+guest instance and WASI resource table. The shim drives guest I/O until the
+streamed response completes, then releases the store. The listener and compiled
+component stay resident for the pod's lifetime.
+
+For request-driven startup and idle pod removal on a local node, see the
+[HTTP scale-to-zero example](scale-to-zero/README.md).
 
 ## Build
 
@@ -20,9 +39,9 @@ edits reuse that stage. No host Wasmtime or zwasm installation is needed.
 
 `build.sh` pins runwasi to `f1401719a3e981956ced9cd685abb2a49190bd1c` and applies
 `runwasi.patch`, including its Cargo.lock. The patch upgrades Wasmtime to 50.0.1
-and replaces the P1/P2/HTTP adapter with the P3 command adapter. The development
-shim uses a stripped debug build to keep cold build costs lower. This is a local
-patch, not functionality available in the unmodified upstream shim release.
+and replaces the upstream adapter with Diorama's P3 command and HTTP hosting.
+The image builds the shim in Cargo's release profile so its embedded Wasmtime
+compiler can compile a guest packaged as `/app.wasm` faster during pod startup.
 
 Native Linux offline releases build the same static executable for amd64 and
 arm64, include it in the checksummed installer bundle and link it into the runtime
@@ -120,13 +139,18 @@ The smoke fixture uses a fractional CPU limit because the existing whole-core
 CPU allocation status can contain an invalid Kubernetes quantity, which causes
 `kubectl logs` to reject the Pod response before requesting its logs.
 
-The shim tests included in the patch check P1/P2 rejection and a real P3 fixture
-(including exit 7). In a Linux runwasi build tree, set `WASIP3_TEST_COMPONENT` to
-an absolute fixture path and run:
+The shim tests cover P1/P2 rejection, command exit status, concurrent HTTP
+requests, streamed response bodies, and listener shutdown. Use the command probe
+above and a P3 handler returning `Hello, WASI!`, such as the `http-proxy`
+example from the `wasip3` 0.10.0 crate. From that crate's source directory,
+build the fixture with `cargo build --example http-proxy --features async-spawn --target wasm32-wasip3 --release`.
+Copy the resulting `examples/http_proxy.wasm` to the Linux runwasi build tree
+and set both fixture paths:
 
 ```sh
 CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_RUNNER=env \
 WASIP3_TEST_COMPONENT=/tmp/probe.wasm \
+WASIP3_TEST_HTTP_COMPONENT=/tmp/http_proxy.wasm \
   cargo test -p containerd-shim-wasmtime --lib -- --include-ignored
 ```
 
@@ -185,16 +209,13 @@ oci-lib first, then bump the git rev and `OCI_LIB_VERSION` together.
 
 ## Wasmtime hosting (Runwasi vs `oci-wasip3`)
 
-Both use Wasmtime 50.0.1 and `wasi:cli/run@0.3.x`, but the Runwasi shim and the
-standalone runner keep separate hosting code (~80 lines each, different I/O and
-lifecycle boundaries). A shared library would cross-link the patched Runwasi tree
-with oci-lib and coupling releases without removing much duplication; keep them
-separate unless one side grows substantially.
+The Linux containerd shim hosts P3 commands and HTTP handlers. The standalone
+`oci-wasip3` runner in oci-lib hosts commands and has a separate lifecycle.
 
 ## Limitations
 
-- WASI 0.3 **command** components only; P1 modules and P2 worlds are rejected.
-- No `wasi:http` incoming-handler hosting.
+- The shim supports WASI 0.3 components. Core modules and P2 worlds are rejected.
+- The HTTP listener serves plaintext HTTP/1.1. Terminate TLS at ingress.
 - Containerd stays on commit `43aa4ea…` plus `containerd.patch`; stable 2.2.x
   includes partial runtime-handler pull support (#12721) but not the full
   platform-preserving create/unpack/status behavior exercised by mixed-index

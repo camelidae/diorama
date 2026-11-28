@@ -2803,49 +2803,44 @@ async fn subresource_dispatch(
             )),
         },
         (_, "deployments" | "replicasets" | "statefulsets" | "replicationcontrollers", "scale") => {
-            match *method {
-                Method::GET => {
-                    let Some(name) = &path.name else {
-                        return Err(ApiserverError::BadRequest {
-                            message: "scale requires a resource name".to_string(),
-                        });
-                    };
-                    let current = read_single(client, &strip_subresource(path), name).await?;
-                    Ok(ok_json(scale_from(&current, path)))
+            let verb = match *method {
+                Method::GET => "get",
+                Method::PUT => "update",
+                Method::PATCH => "patch",
+                _ => {
+                    return Ok(status_outcome(
+                        http::StatusCode::METHOD_NOT_ALLOWED,
+                        "MethodNotAllowed",
+                        "method is not supported",
+                    ));
                 },
-                Method::PUT | Method::PATCH => {
-                    let Some(name) = &path.name else {
-                        return Err(ApiserverError::BadRequest {
-                            message: "scale requires a resource name".to_string(),
-                        });
-                    };
-                    let mut current = read_single(client, &strip_subresource(path), name).await?;
-                    let replicas = if method == Method::PUT {
-                        let doc = decode_body(content_type, query, body, path)?;
-                        scale_replicas(&doc)
-                    } else {
-                        let mut scale = scale_from(&current, path);
-                        apply_body_patch(&mut scale, content_type, body)?;
-                        scale_replicas(&scale)
-                    };
-                    let Some(replicas) = replicas else {
-                        return Err(ApiserverError::BadRequest {
-                            message: "scale requires spec.replicas".to_string(),
-                        });
-                    };
-                    if current.get("spec").is_none_or(|v| !v.is_object()) {
-                        current["spec"] = json!({});
-                    }
-                    current["spec"]["replicas"] = json!(replicas);
-                    let updated = persist_object(client, path, name, current).await?;
-                    Ok(ok_json(scale_from(&updated, path)))
-                },
-                _ => Ok(status_outcome(
-                    http::StatusCode::METHOD_NOT_ALLOWED,
-                    "MethodNotAllowed",
-                    "method is not supported",
-                )),
-            }
+            };
+            let (Some(namespace), Some(name)) = (&path.namespace, &path.name) else {
+                return Err(ApiserverError::BadRequest {
+                    message: "scale requires a namespace and name".into(),
+                });
+            };
+            let current = client
+                .workload_scale(
+                    &path.group,
+                    &path.resource,
+                    namespace,
+                    name,
+                    verb,
+                    is_dry_run(query),
+                    |current| {
+                        let scale = if method == Method::PUT {
+                            decode_body(content_type, query, body, path)?
+                        } else {
+                            let mut scale = scale_from(current, path);
+                            apply_body_patch(&mut scale, content_type, body)?;
+                            scale
+                        };
+                        Ok(scale_replicas(&scale).and_then(|n| u32::try_from(n).ok()))
+                    },
+                )
+                .await?;
+            Ok(ok_json(scale_from(&current, path)))
         },
         ("", "pods", "log") => {
             if method != Method::GET {
@@ -3546,16 +3541,10 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    #[tokio::test]
-    async fn cluster_wide_list_does_not_require_namespace_discovery_permission() {
-        use crate::{
-            ApiserverConfig, ApiserverService, ClusterRole, ClusterRoleBinding, KubernetesStorage,
-            PolicyRule, Subject,
-        };
+    async fn dispatch_test_service(root: &tempfile::TempDir) -> ApiserverService {
+        use crate::{ApiserverConfig, KubernetesStorage};
         use diorama_datastore::{DatastoreConfig, DatastoreEngine};
         use diorama_pki::cluster::{ClusterPki, ClusterPkiConfig};
-        use std::collections::BTreeMap;
-        let root = tempfile::tempdir().unwrap();
         let pki = root.path().join("pki");
         let ip = "127.0.0.1".parse().unwrap();
         ClusterPki::new(ClusterPkiConfig::new(pki.clone(), "node".into(), ip))
@@ -3568,6 +3557,113 @@ mod tests {
             KubernetesStorage::new(engine.client(), "/registry"),
         );
         service.check_prerequisites().await.unwrap();
+        service
+    }
+
+    #[tokio::test]
+    async fn scale_permission_is_scoped_to_verb_name_and_subresource() {
+        use crate::{PolicyRule, Role, RoleBinding, Subject};
+        let root = tempfile::tempdir().unwrap();
+        let service = dispatch_test_service(&root).await;
+        let admin = service.admin_client();
+        let ns = "apps".to_owned();
+        admin.create_namespace(&ns).await.unwrap();
+        let parent = ResourcePath {
+            name: Some("hello".into()),
+            group: "apps".into(),
+            version: "v1".into(),
+            namespace: Some(ns.clone()),
+            resource: "deployments".into(),
+            ..Default::default()
+        };
+        let deployment = json!({
+            "metadata": {"name":"hello"},
+            "spec": {"replicas":0, "selector":{"matchLabels":{"app":"hello"}}, "template":{
+                "metadata":{"labels":{"app":"hello"}},
+                "spec":{"containers":[{"name":"app","image":"fixture"}]}
+            }}
+        });
+        admin.create_deployment(&ns, deployment).await.unwrap();
+        admin
+            .create_role(Role {
+                namespace: ns.clone(),
+                name: "activator".into(),
+                rules: vec![PolicyRule {
+                    verbs: vec!["get".into(), "patch".into()],
+                    api_groups: vec!["apps".into()],
+                    resources: vec!["deployments/scale".into()],
+                    resource_names: vec!["hello".into()],
+                    non_resource_urls: vec![],
+                }],
+            })
+            .await
+            .unwrap();
+        admin
+            .create_role_binding(RoleBinding {
+                namespace: ns.clone(),
+                name: "activator".into(),
+                role_ref: "activator".into(),
+                subjects: vec![Subject::ServiceAccount {
+                    namespace: ns.clone(),
+                    name: "activator".into(),
+                }],
+            })
+            .await
+            .unwrap();
+        let scoped = service.service_account_client(&ns, "activator");
+        let scale = ResourcePath {
+            subresource: Some("scale".into()),
+            ..parent.clone()
+        };
+        let other = ResourcePath {
+            name: Some("other".into()),
+            ..scale.clone()
+        };
+        let body = br#"{"spec":{"replicas":1,"template":{"spec":{"containers":[]}}}}"#;
+        let request = async |method: &Method, path: &ResourcePath| {
+            dispatch(
+                &service,
+                &scoped,
+                method,
+                path,
+                Some("application/merge-patch+json"),
+                None,
+                body,
+            )
+            .await
+        };
+        for (method, route) in [
+            (Method::GET, &parent),
+            (Method::PATCH, &parent),
+            (Method::PUT, &scale),
+            (Method::PATCH, &other),
+        ] {
+            assert!(matches!(
+                request(&method, route).await,
+                Err(ApiserverError::Unauthorized { .. })
+            ));
+        }
+        for method in [Method::PATCH, Method::GET] {
+            let result = request(&method, &scale).await.unwrap();
+            let Payload::Json(view) = result.body else {
+                panic!("expected JSON")
+            };
+            assert_eq!(view["kind"], "Scale");
+            assert_eq!(view["spec"], json!({"replicas":1}));
+        }
+        let doc = read(&admin, &parent, None).await.unwrap();
+        assert_eq!(
+            doc["spec"]["template"]["spec"]["containers"][0]["image"],
+            "fixture"
+        );
+    }
+
+    #[tokio::test]
+    async fn cluster_wide_list_does_not_require_namespace_discovery_permission() {
+        use crate::{ClusterRole, ClusterRoleBinding, PolicyRule, Subject};
+        use std::collections::BTreeMap;
+        let root = tempfile::tempdir().unwrap();
+        let service = dispatch_test_service(&root).await;
         let admin = service.admin_client();
         for namespace in ["alpha", "beta"] {
             admin.create_namespace(namespace).await.unwrap();

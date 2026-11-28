@@ -55,7 +55,7 @@ struct RestartBackoff {
 
 #[derive(Debug, Clone, Default)]
 struct ProbeTracker {
-    last_run_secs: u64,
+    next_run: Option<tokio::time::Instant>,
     consecutive_failures: u32,
 }
 
@@ -5774,6 +5774,22 @@ impl PodReconciler {
         Ok(true)
     }
 
+    /// Deadlines already past when this pass started belonged to probes that
+    /// were due for evaluation. A removed container must not re-arm its timer.
+    pub(crate) fn next_readiness_probe(
+        &self,
+        pass_start: tokio::time::Instant,
+    ) -> Option<tokio::time::Instant> {
+        self.probe_trackers
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .iter()
+            .filter(|(key, _)| key.ends_with(":readiness"))
+            .filter_map(|(_, tracker)| tracker.next_run)
+            .filter(|deadline| *deadline > pass_start)
+            .min()
+    }
+
     #[allow(clippy::too_many_arguments)]
     async fn evaluate_single_probe(
         &self,
@@ -5806,24 +5822,24 @@ impl PodReconciler {
         let period_secs = probe
             .get("periodSeconds")
             .and_then(Value::as_u64)
-            .unwrap_or(0);
-
+            .filter(|seconds| *seconds > 0)
+            .unwrap_or(10);
         let key = format!("{container_id}:{probe_kind}");
 
         if started_at_secs > 0 && now < started_at_secs + initial_delay_secs {
             return Ok(probe_kind == "liveness");
         }
 
+        let probe_start = tokio::time::Instant::now();
         {
             let trackers = self
                 .probe_trackers
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            if let Some(tracker) = trackers.get(&key).filter(|tracker| {
-                period_secs > 0
-                    && tracker.last_run_secs > 0
-                    && now < tracker.last_run_secs + period_secs
-            }) {
+            if let Some(tracker) = trackers
+                .get(&key)
+                .filter(|tracker| tracker.next_run.is_some_and(|due| due > probe_start))
+            {
                 return Ok(tracker.consecutive_failures < failure_threshold);
             }
         }
@@ -5837,7 +5853,7 @@ impl PodReconciler {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let tracker = trackers.entry(key).or_default();
-        tracker.last_run_secs = now;
+        tracker.next_run = probe_start.checked_add(std::time::Duration::from_secs(period_secs));
         if success {
             tracker.consecutive_failures = 0;
             Ok(true)

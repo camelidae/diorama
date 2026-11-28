@@ -1,4 +1,4 @@
-//! Package an existing WASI 0.3 command into deployable artifacts, optionally
+//! Package an existing WASI 0.3 component into deployable artifacts, optionally
 //! pushing the OCI image and applying the generated manifests.
 
 use sha2::{Digest, Sha256};
@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
-pub const HELP: &str = "Package a WASI 0.3 command for cluster deploy.\n\nUsage:\n  dioramactl wasm deploy <app.wasm> -o <outdir> [--dry-run] [--push-only] [--name <app>] [--port <n>] [--image <ref>] [--registry <url>] [--kind job|pod|deployment]\n\nAlways writes app.wasm, app.image.tar, and Kubernetes manifests under <outdir>.\nWithout --dry-run, also pushes the image to --registry (or http://<image-host>) and runs kubectl apply.\nUse --push-only to push without applying manifests.\n\n--kind defaults to job (restartPolicy Never) so a command that exits 0 is Succeeded.\nUse --kind deployment for a long-running server; that also writes a Service.\n";
+pub const HELP: &str = "Package a WASI 0.3 component for cluster deploy.\n\nUsage:\n  dioramactl wasm deploy <app.wasm> -o <outdir> [--dry-run] [--push-only] [--name <app>] [--port <n>] [--image <ref>] [--registry <url>] [--kind job|pod|deployment]\n\nAlways writes app.wasm, app.image.tar, and Kubernetes manifests under <outdir>.\nWithout --dry-run, also pushes the image to --registry (or http://<image-host>) and runs kubectl apply.\nUse --push-only to push without applying manifests.\n\n--kind defaults to job (restartPolicy Never) so a command that exits 0 is Succeeded.\nUse --kind deployment for a long-running server; that also writes a Service.\n";
 
 /// Workload written for `wasm deploy`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -420,6 +420,9 @@ fn container_spec(resolved: &Resolved, indent: &str) -> String {
          {indent}  - name: {name}\n\
          {indent}    image: {image}\n\
          {indent}    imagePullPolicy: IfNotPresent\n\
+         {indent}    env:\n\
+         {indent}      - name: WASMTIME_HTTP_PROXY_SOCKET_ADDR\n\
+         {indent}        value: \"0.0.0.0:{port}\"\n\
          {indent}    ports:\n\
          {indent}      - name: http\n\
          {indent}        containerPort: {port}\n\
@@ -986,6 +989,7 @@ mod tests {
         assert!(job.contains("kind: Job"));
         assert!(job.contains("restartPolicy: Never"));
         assert!(job.contains("runtimeClassName: wasmtime"));
+        assert!(job.contains("value: \"0.0.0.0:8080\""));
         assert!(job.contains("image: oci-registry:5000/hello:dev"));
         let tar = fs::read(out.join("app.image.tar")).unwrap();
         let tar_text = String::from_utf8_lossy(&tar);

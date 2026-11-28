@@ -4,10 +4,14 @@ use std::time::Duration;
 use tempfile::TempDir;
 
 use diorama_apiserver::supervisor::ApiserverAdapter;
-use diorama_apiserver::{ApiserverConfig, ApiserverService, KubernetesStorage};
+use diorama_apiserver::{
+    ApiserverConfig, ApiserverService, KubernetesApiClient, KubernetesStorage,
+};
 use diorama_datastore::{DatastoreConfig, DatastoreEngine};
 use diorama_pki::cluster::{ClusterPki, ClusterPkiConfig};
-use diorama_supervisor::{StopCause, Supervisor, stop_channel};
+use diorama_supervisor::{
+    ComponentKind, ComponentSpec, FailurePolicy, Registration, StopCause, Supervisor, stop_channel,
+};
 use dioramalet::{
     COMPONENT_KUBELET, KubeletAdapter, KubeletConfigOptions, KubeletService, MockRuntimeProvider,
 };
@@ -36,6 +40,23 @@ fn setup_test_environment(dir: &TempDir) -> (ApiserverService, KubeletConfigOpti
     (apiserver_service, kubelet_options)
 }
 
+async fn wait_for_running(client: &KubernetesApiClient, name: &str, ready: bool) {
+    tokio::time::timeout(Duration::from_secs(4), async {
+        loop {
+            let pod = client.get_pod("default", name).await.unwrap();
+            let observed = pod
+                .pointer("/status/containerStatuses/0/ready")
+                .and_then(serde_json::Value::as_bool);
+            if observed == Some(ready) && pod["status"]["phase"] == "Running" {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("kubelet must wake before the fallback scan");
+}
+
 #[tokio::test]
 async fn test_kubelet_supervised_lifecycle() {
     let temp = TempDir::new().unwrap();
@@ -43,15 +64,21 @@ async fn test_kubelet_supervised_lifecycle() {
 
     let apiserver_arc = Arc::new(apiserver.clone());
     let runtime = Arc::new(MockRuntimeProvider::new("containerd"));
-    let kubelet_service = KubeletService::new(kubelet_options, apiserver_arc, runtime);
+    let kubelet_service = KubeletService::new(kubelet_options, apiserver_arc, runtime.clone());
 
     let timeout = Duration::from_secs(10);
     let apiserver_reg = ApiserverAdapter::registration("apiserver", apiserver, Vec::new(), timeout);
-    let kubelet_reg = KubeletAdapter::registration(
-        COMPONENT_KUBELET,
-        kubelet_service.clone(),
-        vec!["apiserver".to_string()],
-        timeout,
+    // Any timely pod creation or readiness transition below must happen before the fallback.
+    let kubelet_reg = Registration::new(
+        ComponentSpec {
+            id: COMPONENT_KUBELET.into(),
+            prerequisites: vec!["apiserver".into()],
+            kind: ComponentKind::LongRunning,
+            failure_policy: FailurePolicy::Fatal,
+            startup_timeout: timeout,
+        },
+        KubeletAdapter::new(kubelet_service.clone())
+            .with_reconcile_interval(Duration::from_secs(60)),
     );
 
     let supervisor =
@@ -77,6 +104,24 @@ async fn test_kubelet_supervised_lifecycle() {
     let client = kubelet_service.client();
     let node = client.get_node("test-node").await.expect("Node exists");
     assert_eq!(node["metadata"]["name"], "test-node");
+
+    let mut pod = serde_json::json!({
+        "metadata":{"name":"first"},
+        "spec":{"nodeName":"test-node","containers":[{"name":"guest","image":"example/guest:v1"}]}
+    });
+    client.create_pod("default", pod.clone()).await.unwrap();
+    wait_for_running(&client, "first", true).await;
+    // The startup scan has already served the first pod. Only a second pod
+    // change can wake the kubelet before its next fallback scan.
+    runtime.set_probe_result("check-ready", false);
+    pod["metadata"]["name"] = serde_json::json!("second");
+    pod["spec"]["containers"][0]["readinessProbe"] = serde_json::json!({
+        "exec":{"command":["check-ready"]}, "periodSeconds":1
+    });
+    client.create_pod("default", pod).await.unwrap();
+    wait_for_running(&client, "second", false).await;
+    runtime.set_probe_result("check-ready", true);
+    wait_for_running(&client, "second", true).await;
 
     stop_handle.stop();
     let report = sup_handle.await.expect("supervisor task joins");

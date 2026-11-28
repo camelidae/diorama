@@ -1,5 +1,5 @@
 diff --git a/Cargo.lock b/Cargo.lock
-index f8bd287..389251e 100644
+index f8bd287..32109d6 100644
 --- a/Cargo.lock
 +++ b/Cargo.lock
 @@ -13,11 +13,11 @@ dependencies = [
@@ -59,7 +59,55 @@ index f8bd287..389251e 100644
  ]
  
  [[package]]
-@@ -533,84 +527,6 @@ dependencies = [
+@@ -188,9 +182,9 @@ checksum = "ace50bade8e6234aa140d9a2f552bbee1db4d353f69b8217bc503490fc1a9f26"
+ 
+ [[package]]
+ name = "aws-lc-rs"
+-version = "1.17.0"
++version = "1.19.0"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "5ec2f1fc3ec205783a5da9a7e6c1509cc69dedf09a1949e412c1e18469326d00"
++checksum = "048006790404103c488e6c5616b3e7e702a71292aadda08e8f7698a9e0d2eb53"
+ dependencies = [
+  "aws-lc-sys",
+  "zeroize",
+@@ -198,14 +192,15 @@ dependencies = [
+ 
+ [[package]]
+ name = "aws-lc-sys"
+-version = "0.41.0"
++version = "0.47.0"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "1a2f9779ce85b93ab6170dd940ad0169b5766ff848247aff13bb788b832fe3f4"
++checksum = "8bfbe32ac36b3c428696ce315464181bc4029d689fd58e3f2a4e58c252242f52"
+ dependencies = [
+  "cc",
+  "cmake",
+  "dunce",
+  "fs_extra",
++ "pkg-config",
+ ]
+ 
+ [[package]]
+@@ -246,7 +241,7 @@ dependencies = [
+  "axum-core 0.4.5",
+  "bytes",
+  "futures-util",
+- "http 1.4.0",
++ "http 1.5.0",
+  "http-body 1.0.1",
+  "http-body-util",
+  "itoa",
+@@ -289,7 +284,7 @@ dependencies = [
+  "async-trait",
+  "bytes",
+  "futures-util",
+- "http 1.4.0",
++ "http 1.5.0",
+  "http-body 1.0.1",
+  "http-body-util",
+  "mime",
+@@ -533,84 +528,6 @@ dependencies = [
   "serde_core",
  ]
  
@@ -144,7 +192,7 @@ index f8bd287..389251e 100644
  [[package]]
  name = "caps"
  version = "0.5.6"
-@@ -792,9 +708,12 @@ dependencies = [
+@@ -792,9 +709,12 @@ dependencies = [
  
  [[package]]
  name = "cobs"
@@ -159,7 +207,12 @@ index f8bd287..389251e 100644
  
  [[package]]
  name = "colorchoice"
-@@ -1024,13 +943,10 @@ dependencies = [
+@@ -1021,11 +941,11 @@ version = "0.6.1"
+ dependencies = [
+  "anyhow",
+  "containerd-shim-wasm",
++ "futures",
++ "http-body-util",
   "hyper 1.9.0",
   "libc",
   "log",
@@ -168,12 +221,7 @@ index f8bd287..389251e 100644
   "tokio",
   "tokio-util",
   "wasmtime",
-  "wasmtime-wasi",
-- "wasmtime-wasi-http",
- ]
- 
- [[package]]
-@@ -1133,9 +1049,9 @@ dependencies = [
+@@ -1133,9 +1053,9 @@ dependencies = [
  
  [[package]]
  name = "cpp_demangle"
@@ -185,7 +233,7 @@ index f8bd287..389251e 100644
  dependencies = [
   "cfg-if 1.0.4",
  ]
-@@ -1158,15 +1074,6 @@ dependencies = [
+@@ -1158,15 +1078,6 @@ dependencies = [
   "libc",
  ]
  
@@ -201,7 +249,7 @@ index f8bd287..389251e 100644
  [[package]]
  name = "cranelift-assembler-x64"
  version = "0.129.2"
-@@ -1177,12 +1084,12 @@ dependencies = [
+@@ -1177,12 +1088,12 @@ dependencies = [
  ]
  
  [[package]]
@@ -218,7 +266,7 @@ index f8bd287..389251e 100644
  ]
  
  [[package]]
-@@ -1195,12 +1102,12 @@ dependencies = [
+@@ -1195,12 +1106,12 @@ dependencies = [
  ]
  
  [[package]]
@@ -235,7 +283,7 @@ index f8bd287..389251e 100644
  ]
  
  [[package]]
-@@ -1213,13 +1120,13 @@ dependencies = [
+@@ -1213,13 +1124,13 @@ dependencies = [
  ]
  
  [[package]]
@@ -254,7 +302,7 @@ index f8bd287..389251e 100644
  ]
  
  [[package]]
-@@ -1228,34 +1135,18 @@ version = "0.129.1"
+@@ -1228,34 +1139,18 @@ version = "0.129.1"
  source = "registry+https://github.com/rust-lang/crates.io-index"
  checksum = "edcc73d756f2e0d7eda6144fe64a2bc69c624de893cb1be51f1442aed77881d2"
  dependencies = [
@@ -295,7 +343,7 @@ index f8bd287..389251e 100644
  ]
  
  [[package]]
-@@ -1282,20 +1173,38 @@ dependencies = [
+@@ -1282,20 +1177,38 @@ dependencies = [
   "serde",
   "smallvec",
   "target-lexicon",
@@ -342,7 +390,7 @@ index f8bd287..389251e 100644
  ]
  
  [[package]]
-@@ -1311,10 +1220,17 @@ dependencies = [
+@@ -1311,10 +1224,17 @@ dependencies = [
  ]
  
  [[package]]
@@ -363,7 +411,7 @@ index f8bd287..389251e 100644
  
  [[package]]
  name = "cranelift-codegen-shared"
-@@ -1323,13 +1239,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
+@@ -1323,13 +1243,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
  checksum = "c4aae718c336a52d90d4ebe9a2d8c3cf0906a4bee78f0e6867e777eebbe554fe"
  
  [[package]]
@@ -380,7 +428,7 @@ index f8bd287..389251e 100644
  
  [[package]]
  name = "cranelift-control"
-@@ -1341,14 +1254,12 @@ dependencies = [
+@@ -1341,14 +1258,12 @@ dependencies = [
  ]
  
  [[package]]
@@ -399,7 +447,7 @@ index f8bd287..389251e 100644
  ]
  
  [[package]]
-@@ -1358,19 +1269,19 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
+@@ -1358,19 +1273,19 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
  checksum = "59d8e72637246edd2cba337939850caa8b201f6315925ec4c156fdd089999699"
  dependencies = [
   "cranelift-bitset 0.129.1",
@@ -427,7 +475,7 @@ index f8bd287..389251e 100644
  ]
  
  [[package]]
-@@ -1386,10 +1297,17 @@ dependencies = [
+@@ -1386,10 +1301,17 @@ dependencies = [
  ]
  
  [[package]]
@@ -448,7 +496,7 @@ index f8bd287..389251e 100644
  
  [[package]]
  name = "cranelift-isle"
-@@ -1397,28 +1315,35 @@ version = "0.129.1"
+@@ -1397,28 +1319,35 @@ version = "0.129.1"
  source = "registry+https://github.com/rust-lang/crates.io-index"
  checksum = "524d804c1ebd8c542e6f64e71aa36934cec17c5da4a9ae3799796220317f5d23"
  
@@ -491,7 +539,7 @@ index f8bd287..389251e 100644
  
  [[package]]
  name = "crc32fast"
-@@ -1784,6 +1709,17 @@ dependencies = [
+@@ -1784,6 +1713,17 @@ dependencies = [
   "winapi",
  ]
  
@@ -509,7 +557,7 @@ index f8bd287..389251e 100644
  [[package]]
  name = "document-features"
  version = "0.2.10"
-@@ -1924,29 +1860,12 @@ dependencies = [
+@@ -1924,29 +1864,12 @@ dependencies = [
   "windows-sys 0.59.0",
  ]
  
@@ -539,7 +587,7 @@ index f8bd287..389251e 100644
  [[package]]
  name = "filetime"
  version = "0.2.25"
-@@ -2028,24 +1947,13 @@ checksum = "00b0228411908ca8685dba7fc2cdd70ec9990a6e753e89b6ac91a84c40fbaf4b"
+@@ -2028,24 +1951,13 @@ checksum = "00b0228411908ca8685dba7fc2cdd70ec9990a6e753e89b6ac91a84c40fbaf4b"
  
  [[package]]
  name = "form_urlencoded"
@@ -566,7 +614,7 @@ index f8bd287..389251e 100644
  [[package]]
  name = "fs_extra"
  version = "1.3.0"
-@@ -2140,25 +2048,17 @@ dependencies = [
+@@ -2140,25 +2052,17 @@ dependencies = [
   "slab",
  ]
  
@@ -596,7 +644,7 @@ index f8bd287..389251e 100644
   "serde_json",
  ]
  
-@@ -2233,17 +2133,6 @@ version = "0.31.1"
+@@ -2233,17 +2137,6 @@ version = "0.31.1"
  source = "registry+https://github.com/rust-lang/crates.io-index"
  checksum = "07e28edb80900c19c28f1072f2e8aeca7fa06b23cd4169cefe1af5aa3260783f"
  
@@ -614,7 +662,16 @@ index f8bd287..389251e 100644
  [[package]]
  name = "gimli"
  version = "0.33.0"
-@@ -2397,6 +2286,11 @@ name = "hashbrown"
+@@ -2334,7 +2227,7 @@ dependencies = [
+  "fnv",
+  "futures-core",
+  "futures-sink",
+- "http 1.4.0",
++ "http 1.5.0",
+  "indexmap 2.14.0",
+  "slab",
+  "tokio",
+@@ -2397,6 +2290,11 @@ name = "hashbrown"
  version = "0.17.1"
  source = "registry+https://github.com/rust-lang/crates.io-index"
  checksum = "ed5909b6e89a2db4456e54cd5f673791d7eca6732202bbf2a9cc504fe2f9b84a"
@@ -626,7 +683,78 @@ index f8bd287..389251e 100644
  
  [[package]]
  name = "heapless"
-@@ -2725,11 +2619,94 @@ dependencies = [
+@@ -2482,9 +2380,9 @@ dependencies = [
+ 
+ [[package]]
+ name = "http"
+-version = "1.4.0"
++version = "1.5.0"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "e3ba2a386d7f85a81f119ad7498ebe444d2e22c2af0b86b069416ace48b3311a"
++checksum = "918d3568bebf352712bc2ef3d46a8bcf1a75b373be6539de198e9105cbbf9ce0"
+ dependencies = [
+  "bytes",
+  "itoa",
+@@ -2517,18 +2415,18 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "1efedce1fb8e6913f23e0c92de8e62cd5b772a67e7b3946df930a62566c93184"
+ dependencies = [
+  "bytes",
+- "http 1.4.0",
++ "http 1.5.0",
+ ]
+ 
+ [[package]]
+ name = "http-body-util"
+-version = "0.1.2"
++version = "0.1.5"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "793429d76616a256bcb62c2a2ec2bed781c8307e797e2598c50010f2bee2544f"
++checksum = "23169fe34a5fbcdd3f3862e78fb9b6fccd5f02a6dc6f732547005d45631ce71c"
+ dependencies = [
+  "bytes",
+- "futures-util",
+- "http 1.4.0",
++ "futures-core",
++ "http 1.5.0",
+  "http-body 1.0.1",
+  "pin-project-lite",
+ ]
+@@ -2595,7 +2493,7 @@ dependencies = [
+  "futures-channel",
+  "futures-core",
+  "h2 0.4.6",
+- "http 1.4.0",
++ "http 1.5.0",
+  "http-body 1.0.1",
+  "httparse",
+  "httpdate",
+@@ -2627,13 +2525,13 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "08afdbb5c31130e3034af566421053ab03787c640246a446327f550d11bcb333"
+ dependencies = [
+  "futures-util",
+- "http 1.4.0",
++ "http 1.5.0",
+  "hyper 1.9.0",
+  "hyper-util",
+- "rustls 0.23.31",
++ "rustls 0.23.46",
+  "rustls-pki-types",
+  "tokio",
+- "tokio-rustls 0.26.0",
++ "tokio-rustls 0.26.6",
+  "tower-service",
+  "webpki-roots 0.26.6",
+ ]
+@@ -2689,7 +2587,7 @@ dependencies = [
+  "bytes",
+  "futures-channel",
+  "futures-util",
+- "http 1.4.0",
++ "http 1.5.0",
+  "http-body 1.0.1",
+  "hyper 1.9.0",
+  "ipnet",
+@@ -2725,11 +2623,94 @@ dependencies = [
   "cc",
  ]
  
@@ -723,7 +851,7 @@ index f8bd287..389251e 100644
  
  [[package]]
  name = "ident_case"
-@@ -2739,12 +2716,23 @@ checksum = "b9e0384b61958566e926dc50660321d12159025e767c18e043daf26b70104c39"
+@@ -2739,12 +2720,23 @@ checksum = "b9e0384b61958566e926dc50660321d12159025e767c18e043daf26b70104c39"
  
  [[package]]
  name = "idna"
@@ -751,7 +879,7 @@ index f8bd287..389251e 100644
  ]
  
  [[package]]
-@@ -2799,22 +2787,6 @@ dependencies = [
+@@ -2799,22 +2791,6 @@ dependencies = [
   "tempfile",
  ]
  
@@ -774,7 +902,16 @@ index f8bd287..389251e 100644
  [[package]]
  name = "ipnet"
  version = "2.10.1"
-@@ -3184,6 +3156,12 @@ version = "0.12.1"
+@@ -3101,7 +3077,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "4979f22fdb869068da03c9f7528f8297c6fd2606bc3a4affe42e6a823fdb8da4"
+ dependencies = [
+  "cfg-if 1.0.4",
+- "windows-targets 0.52.6",
++ "windows-targets 0.48.5",
+ ]
+ 
+ [[package]]
+@@ -3184,6 +3160,12 @@ version = "0.12.1"
  source = "registry+https://github.com/rust-lang/crates.io-index"
  checksum = "32a66949e030da00e8c7d4434b251670a91556f4144941d37452769c25d58a53"
  
@@ -787,7 +924,7 @@ index f8bd287..389251e 100644
  [[package]]
  name = "litrs"
  version = "0.4.1"
-@@ -3271,12 +3249,6 @@ version = "0.7.3"
+@@ -3271,12 +3253,6 @@ version = "0.7.3"
  source = "registry+https://github.com/rust-lang/crates.io-index"
  checksum = "0e7465ac9959cc2b1404e8e2367b43684a6d13790fe23056cc8c6c5a6b7bcb94"
  
@@ -800,7 +937,7 @@ index f8bd287..389251e 100644
  [[package]]
  name = "memchr"
  version = "2.7.4"
-@@ -3285,11 +3257,11 @@ checksum = "78ca9ab1a0babb1e7d5695e3530886289c18cf2f87ec19a575a0abdce112e3a3"
+@@ -3285,11 +3261,11 @@ checksum = "78ca9ab1a0babb1e7d5695e3530886289c18cf2f87ec19a575a0abdce112e3a3"
  
  [[package]]
  name = "memfd"
@@ -815,7 +952,7 @@ index f8bd287..389251e 100644
  ]
  
  [[package]]
-@@ -3599,28 +3571,28 @@ dependencies = [
+@@ -3599,28 +3575,28 @@ dependencies = [
  
  [[package]]
  name = "object"
@@ -852,7 +989,25 @@ index f8bd287..389251e 100644
  ]
  
  [[package]]
-@@ -3976,9 +3948,9 @@ dependencies = [
+@@ -3632,7 +3608,7 @@ dependencies = [
+  "bytes",
+  "chrono",
+  "futures-util",
+- "http 1.4.0",
++ "http 1.5.0",
+  "http-auth",
+  "jwt",
+  "lazy_static",
+@@ -3902,7 +3878,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "7d8fae84b431384b68627d0f9b3b1245fcf9f46f6c0e3dc902e9dce64edd1967"
+ dependencies = [
+  "libc",
+- "windows-sys 0.61.2",
++ "windows-sys 0.48.0",
+ ]
+ 
+ [[package]]
+@@ -3976,9 +3952,9 @@ dependencies = [
  
  [[package]]
  name = "percent-encoding"
@@ -864,7 +1019,7 @@ index f8bd287..389251e 100644
  
  [[package]]
  name = "petgraph"
-@@ -4137,9 +4109,9 @@ dependencies = [
+@@ -4137,9 +4113,9 @@ dependencies = [
  
  [[package]]
  name = "postcard"
@@ -876,7 +1031,7 @@ index f8bd287..389251e 100644
  dependencies = [
   "cobs",
   "embedded-io 0.4.0",
-@@ -4147,6 +4119,15 @@ dependencies = [
+@@ -4147,6 +4123,15 @@ dependencies = [
   "serde",
  ]
  
@@ -892,7 +1047,7 @@ index f8bd287..389251e 100644
  [[package]]
  name = "powerfmt"
  version = "0.2.0"
-@@ -4474,25 +4455,25 @@ dependencies = [
+@@ -4474,25 +4459,25 @@ dependencies = [
  
  [[package]]
  name = "pulley-interpreter"
@@ -925,7 +1080,27 @@ index f8bd287..389251e 100644
  ]
  
  [[package]]
-@@ -4726,9 +4707,9 @@ dependencies = [
+@@ -4507,8 +4492,8 @@ dependencies = [
+  "quinn-proto",
+  "quinn-udp",
+  "rustc-hash 2.1.2",
+- "rustls 0.23.31",
+- "socket2 0.6.3",
++ "rustls 0.23.46",
++ "socket2 0.5.7",
+  "thiserror 2.0.18",
+  "tokio",
+  "tracing",
+@@ -4528,7 +4513,7 @@ dependencies = [
+  "rand 0.9.4",
+  "ring",
+  "rustc-hash 2.1.2",
+- "rustls 0.23.31",
++ "rustls 0.23.46",
+  "rustls-pki-types",
+  "slab",
+  "thiserror 2.0.18",
+@@ -4726,9 +4711,9 @@ dependencies = [
  
  [[package]]
  name = "regalloc2"
@@ -937,7 +1112,7 @@ index f8bd287..389251e 100644
  dependencies = [
   "allocator-api2",
   "bumpalo",
-@@ -4740,15 +4721,16 @@ dependencies = [
+@@ -4740,15 +4725,16 @@ dependencies = [
  
  [[package]]
  name = "regalloc2"
@@ -957,20 +1132,76 @@ index f8bd287..389251e 100644
   "smallvec",
  ]
  
-@@ -4857,7 +4839,6 @@ checksum = "a77c62af46e79de0a562e1a9849205ffcb7fc1238876e9bd743357570e04046f"
+@@ -4857,10 +4843,9 @@ checksum = "a77c62af46e79de0a562e1a9849205ffcb7fc1238876e9bd743357570e04046f"
  dependencies = [
   "base64 0.22.1",
   "bytes",
 - "futures-channel",
   "futures-core",
   "futures-util",
-  "http 1.4.0",
-@@ -5091,20 +5072,6 @@ dependencies = [
-  "sct",
+- "http 1.4.0",
++ "http 1.5.0",
+  "http-body 1.0.1",
+  "http-body-util",
+  "hyper 1.9.0",
+@@ -4874,7 +4859,7 @@ dependencies = [
+  "percent-encoding",
+  "pin-project-lite",
+  "quinn",
+- "rustls 0.23.31",
++ "rustls 0.23.46",
+  "rustls-pemfile 2.2.0",
+  "rustls-pki-types",
+  "serde",
+@@ -4882,7 +4867,7 @@ dependencies = [
+  "serde_urlencoded",
+  "sync_wrapper 1.0.1",
+  "tokio",
+- "tokio-rustls 0.26.0",
++ "tokio-rustls 0.26.6",
+  "tokio-util",
+  "tower-service",
+  "url",
+@@ -4905,7 +4890,7 @@ dependencies = [
+  "futures-channel",
+  "futures-core",
+  "futures-util",
+- "http 1.4.0",
++ "http 1.5.0",
+  "http-body 1.0.1",
+  "http-body-util",
+  "hyper 1.9.0",
+@@ -4918,7 +4903,7 @@ dependencies = [
+  "percent-encoding",
+  "pin-project-lite",
+  "quinn",
+- "rustls 0.23.31",
++ "rustls 0.23.46",
+  "rustls-pki-types",
+  "rustls-platform-verifier",
+  "serde",
+@@ -4926,7 +4911,7 @@ dependencies = [
+  "sync_wrapper 1.0.1",
+  "tokio",
+  "tokio-native-tls",
+- "tokio-rustls 0.26.0",
++ "tokio-rustls 0.26.6",
+  "tokio-util",
+  "tower 0.5.3",
+  "tower-http",
+@@ -5066,7 +5051,7 @@ dependencies = [
+  "errno",
+  "libc",
+  "linux-raw-sys 0.12.1",
+- "windows-sys 0.61.2",
++ "windows-sys 0.59.0",
  ]
  
--[[package]]
--name = "rustls"
+ [[package]]
+@@ -5093,29 +5078,16 @@ dependencies = [
+ 
+ [[package]]
+ name = "rustls"
 -version = "0.22.4"
 -source = "registry+https://github.com/rust-lang/crates.io-index"
 -checksum = "bf4ef73721ac7bcd79b2b315da7779d8fc09718c6b3d2d1b2d94850eb8c18432"
@@ -983,15 +1214,46 @@ index f8bd287..389251e 100644
 - "zeroize",
 -]
 -
- [[package]]
- name = "rustls"
- version = "0.23.31"
-@@ -5197,17 +5164,6 @@ dependencies = [
-  "untrusted",
+-[[package]]
+-name = "rustls"
+-version = "0.23.31"
++version = "0.23.46"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "c0ebcbd2f03de0fc1122ad9bb24b127a5a6cd51d72604a3f3c50ac459762b6cc"
++checksum = "48e13bd8c0e9365c43cfa5c9e8f9ad49d3c8444926c9aac819e0e4dc503c8fdf"
+ dependencies = [
+  "aws-lc-rs",
++ "log",
+  "once_cell",
+  "ring",
+  "rustls-pki-types",
+- "rustls-webpki 0.103.13",
++ "rustls-webpki 0.103.17",
+  "subtle",
+  "zeroize",
+ ]
+@@ -5171,14 +5143,14 @@ dependencies = [
+  "jni",
+  "log",
+  "once_cell",
+- "rustls 0.23.31",
++ "rustls 0.23.46",
+  "rustls-native-certs",
+  "rustls-platform-verifier-android",
+- "rustls-webpki 0.103.13",
++ "rustls-webpki 0.103.17",
+  "security-framework 3.7.0",
+  "security-framework-sys",
+  "webpki-root-certs",
+- "windows-sys 0.61.2",
++ "windows-sys 0.59.0",
  ]
  
--[[package]]
--name = "rustls-webpki"
+ [[package]]
+@@ -5199,20 +5171,9 @@ dependencies = [
+ 
+ [[package]]
+ name = "rustls-webpki"
 -version = "0.102.8"
 -source = "registry+https://github.com/rust-lang/crates.io-index"
 -checksum = "64ca1bc8749bd4cf37b5ce386cc146580777b4e8572c7b97baf22c83f444bee9"
@@ -1001,10 +1263,17 @@ index f8bd287..389251e 100644
 - "untrusted",
 -]
 -
- [[package]]
- name = "rustls-webpki"
- version = "0.103.13"
-@@ -5399,11 +5355,12 @@ checksum = "d369a96f978623eb3dc28807c4852d6cc617fed53da5d3c400feff1ef34a714a"
+-[[package]]
+-name = "rustls-webpki"
+-version = "0.103.13"
++version = "0.103.17"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "61c429a8649f110dddef65e2a5ad240f747e85f7758a6bccc7e5777bd33f756e"
++checksum = "e3a0760a887c14823fca5a1c970b01d47c328c696c0c64829d1df50e8f853fd5"
+ dependencies = [
+  "aws-lc-rs",
+  "ring",
+@@ -5399,11 +5360,12 @@ checksum = "d369a96f978623eb3dc28807c4852d6cc617fed53da5d3c400feff1ef34a714a"
  
  [[package]]
  name = "semver"
@@ -1019,7 +1288,7 @@ index f8bd287..389251e 100644
  ]
  
  [[package]]
-@@ -5492,9 +5449,9 @@ dependencies = [
+@@ -5492,9 +5454,9 @@ dependencies = [
  
  [[package]]
  name = "serde_spanned"
@@ -1031,7 +1300,7 @@ index f8bd287..389251e 100644
  dependencies = [
   "serde_core",
  ]
-@@ -5828,6 +5785,17 @@ dependencies = [
+@@ -5828,6 +5790,17 @@ dependencies = [
   "unicode-ident",
  ]
  
@@ -1049,7 +1318,7 @@ index f8bd287..389251e 100644
  [[package]]
  name = "sync_wrapper"
  version = "0.1.2"
-@@ -5843,6 +5811,17 @@ dependencies = [
+@@ -5843,6 +5816,17 @@ dependencies = [
   "futures-core",
  ]
  
@@ -1067,7 +1336,7 @@ index f8bd287..389251e 100644
  [[package]]
  name = "system-configuration"
  version = "0.5.1"
-@@ -5864,22 +5843,6 @@ dependencies = [
+@@ -5864,22 +5848,6 @@ dependencies = [
   "libc",
  ]
  
@@ -1090,7 +1359,25 @@ index f8bd287..389251e 100644
  [[package]]
  name = "tar"
  version = "0.4.46"
-@@ -6028,6 +5991,16 @@ dependencies = [
+@@ -5916,7 +5884,7 @@ dependencies = [
+  "getrandom 0.4.2",
+  "once_cell",
+  "rustix 1.1.4",
+- "windows-sys 0.61.2",
++ "windows-sys 0.59.0",
+ ]
+ 
+ [[package]]
+@@ -5935,7 +5903,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "230a1b821ccbd75b185820a1f1ff7b14d21da1e442e22c0863ea5f08771a8874"
+ dependencies = [
+  "rustix 1.1.4",
+- "windows-sys 0.61.2",
++ "windows-sys 0.59.0",
+ ]
+ 
+ [[package]]
+@@ -6028,6 +5996,16 @@ dependencies = [
   "time-core",
  ]
  
@@ -1107,12 +1394,10 @@ index f8bd287..389251e 100644
  [[package]]
  name = "tinytemplate"
  version = "1.2.1"
-@@ -6117,17 +6090,6 @@ dependencies = [
-  "tokio",
- ]
+@@ -6119,23 +6097,11 @@ dependencies = [
  
--[[package]]
--name = "tokio-rustls"
+ [[package]]
+ name = "tokio-rustls"
 -version = "0.25.0"
 -source = "registry+https://github.com/rust-lang/crates.io-index"
 -checksum = "775e0c0f0adb3a2f22a00c4745d728b479985fc15ee7ca6a2608388c5569860f"
@@ -1122,10 +1407,21 @@ index f8bd287..389251e 100644
 - "tokio",
 -]
 -
- [[package]]
- name = "tokio-rustls"
- version = "0.26.0"
-@@ -6192,14 +6154,14 @@ dependencies = [
+-[[package]]
+-name = "tokio-rustls"
+-version = "0.26.0"
++version = "0.26.6"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "0c7bc40d0e5a97695bb96e27995cd3a08538541b0a846f65bba7a359f36700d4"
++checksum = "c9cc2678c2cdd569ef8215e2afd7954ada2ae20b4fdd2c5fe6139a3b02d105db"
+ dependencies = [
+- "rustls 0.23.31",
+- "rustls-pki-types",
++ "rustls 0.23.46",
+  "tokio",
+ ]
+ 
+@@ -6192,14 +6158,14 @@ dependencies = [
  
  [[package]]
  name = "toml"
@@ -1144,7 +1440,7 @@ index f8bd287..389251e 100644
   "toml_parser",
   "toml_writer",
   "winnow 1.0.3",
-@@ -6216,9 +6178,9 @@ dependencies = [
+@@ -6216,9 +6182,9 @@ dependencies = [
  
  [[package]]
  name = "toml_datetime"
@@ -1156,7 +1452,7 @@ index f8bd287..389251e 100644
  dependencies = [
   "serde_core",
  ]
-@@ -6250,9 +6212,9 @@ dependencies = [
+@@ -6250,9 +6216,9 @@ dependencies = [
  
  [[package]]
  name = "toml_parser"
@@ -1168,7 +1464,7 @@ index f8bd287..389251e 100644
  dependencies = [
   "winnow 1.0.3",
  ]
-@@ -6265,9 +6227,9 @@ checksum = "5d99f8c9a7727884afe522e9bd5edbfc91a3312b36a77b5fb8926e4c31a41801"
+@@ -6265,9 +6231,9 @@ checksum = "5d99f8c9a7727884afe522e9bd5edbfc91a3312b36a77b5fb8926e4c31a41801"
  
  [[package]]
  name = "toml_writer"
@@ -1180,7 +1476,25 @@ index f8bd287..389251e 100644
  
  [[package]]
  name = "tonic"
-@@ -6624,17 +6586,11 @@ version = "2.8.0"
+@@ -6308,7 +6274,7 @@ dependencies = [
+  "base64 0.22.1",
+  "bytes",
+  "h2 0.4.6",
+- "http 1.4.0",
++ "http 1.5.0",
+  "http-body 1.0.1",
+  "http-body-util",
+  "hyper 1.9.0",
+@@ -6384,7 +6350,7 @@ dependencies = [
+  "bitflags 2.11.1",
+  "bytes",
+  "futures-util",
+- "http 1.4.0",
++ "http 1.5.0",
+  "http-body 1.0.1",
+  "pin-project-lite",
+  "tower 0.5.3",
+@@ -6624,17 +6590,11 @@ version = "2.8.0"
  source = "registry+https://github.com/rust-lang/crates.io-index"
  checksum = "7e51b68083f157f853b6379db119d1c1be0e6e4dec98101079dec41f6f5cf6df"
  
@@ -1200,7 +1514,7 @@ index f8bd287..389251e 100644
  
  [[package]]
  name = "unicode-normalization"
-@@ -6683,14 +6639,15 @@ checksum = "6d49784317cd0d1ee7ec5c716dd598ec5b4483ea832a2dced265471cc0f690ae"
+@@ -6683,14 +6643,15 @@ checksum = "6d49784317cd0d1ee7ec5c716dd598ec5b4483ea832a2dced265471cc0f690ae"
  
  [[package]]
  name = "url"
@@ -1218,7 +1532,7 @@ index f8bd287..389251e 100644
  ]
  
  [[package]]
-@@ -6699,12 +6656,27 @@ version = "2.1.3"
+@@ -6699,12 +6660,27 @@ version = "2.1.3"
  source = "registry+https://github.com/rust-lang/crates.io-index"
  checksum = "daf8dba3b7eb870caf1ddeed7bc9d2a049f3cfdfae7cb521b087cc33ae4c49da"
  
@@ -1246,7 +1560,7 @@ index f8bd287..389251e 100644
  [[package]]
  name = "uuid"
  version = "1.11.0"
-@@ -7033,23 +7005,29 @@ dependencies = [
+@@ -7033,23 +7009,29 @@ dependencies = [
  ]
  
  [[package]]
@@ -1284,7 +1598,7 @@ index f8bd287..389251e 100644
  ]
  
  [[package]]
-@@ -7074,12 +7052,22 @@ dependencies = [
+@@ -7074,12 +7056,22 @@ dependencies = [
  
  [[package]]
  name = "wasm-encoder"
@@ -1310,7 +1624,7 @@ index f8bd287..389251e 100644
  ]
  
  [[package]]
-@@ -7106,6 +7094,18 @@ dependencies = [
+@@ -7106,6 +7098,18 @@ dependencies = [
   "wasmparser 0.244.0",
  ]
  
@@ -1329,7 +1643,7 @@ index f8bd287..389251e 100644
  [[package]]
  name = "wasm-streams"
  version = "0.4.2"
-@@ -7310,7 +7310,7 @@ dependencies = [
+@@ -7310,7 +7314,7 @@ dependencies = [
   "serde_json",
   "serde_yaml",
   "thiserror 2.0.18",
@@ -1338,7 +1652,7 @@ index f8bd287..389251e 100644
   "url",
  ]
  
-@@ -7376,7 +7376,7 @@ dependencies = [
+@@ -7376,7 +7380,7 @@ dependencies = [
   "tar",
   "tempfile",
   "thiserror 2.0.18",
@@ -1347,7 +1661,16 @@ index f8bd287..389251e 100644
   "url",
   "wasmer-config",
   "wasmer-types",
-@@ -7488,7 +7488,7 @@ dependencies = [
+@@ -7462,7 +7466,7 @@ dependencies = [
+  "getrandom 0.4.2",
+  "heapless 0.9.3",
+  "hex",
+- "http 1.4.0",
++ "http 1.5.0",
+  "libc",
+  "linked_hash_set",
+  "lz4_flex",
+@@ -7488,7 +7492,7 @@ dependencies = [
   "thiserror 2.0.18",
   "tokio",
   "tokio-stream",
@@ -1356,7 +1679,7 @@ index f8bd287..389251e 100644
   "tracing",
   "url",
   "urlencoding",
-@@ -7562,44 +7562,44 @@ dependencies = [
+@@ -7562,44 +7566,44 @@ dependencies = [
  
  [[package]]
  name = "wasmparser"
@@ -1412,7 +1735,7 @@ index f8bd287..389251e 100644
  dependencies = [
   "bitflags 2.11.1",
   "indexmap 2.14.0",
-@@ -7608,39 +7608,37 @@ dependencies = [
+@@ -7608,39 +7612,37 @@ dependencies = [
  
  [[package]]
  name = "wasmprinter"
@@ -1463,7 +1786,7 @@ index f8bd287..389251e 100644
   "once_cell",
   "postcard",
   "pulley-interpreter",
-@@ -7652,40 +7650,42 @@ dependencies = [
+@@ -7652,40 +7654,42 @@ dependencies = [
   "serde_json",
   "smallvec",
   "target-lexicon",
@@ -1519,7 +1842,7 @@ index f8bd287..389251e 100644
   "postcard",
   "rustc-demangle",
   "semver",
-@@ -7693,28 +7693,19 @@ dependencies = [
+@@ -7693,28 +7697,19 @@ dependencies = [
   "serde_derive",
   "smallvec",
   "target-lexicon",
@@ -1553,7 +1876,7 @@ index f8bd287..389251e 100644
   "base64 0.22.1",
   "directories-next",
   "log",
-@@ -7723,31 +7714,32 @@ dependencies = [
+@@ -7723,31 +7718,32 @@ dependencies = [
   "serde",
   "serde_derive",
   "sha2 0.10.8",
@@ -1594,7 +1917,7 @@ index f8bd287..389251e 100644
  
  [[package]]
  name = "wasmtime-internal-core"
-@@ -7759,238 +7751,172 @@ dependencies = [
+@@ -7759,238 +7755,198 @@ dependencies = [
  ]
  
  [[package]]
@@ -1812,31 +2135,40 @@ index f8bd287..389251e 100644
   "wasmtime-wasi-io",
 - "wiggle",
 - "windows-sys 0.60.2",
--]
--
--[[package]]
--name = "wasmtime-wasi-http"
--version = "36.0.10"
--source = "registry+https://github.com/rust-lang/crates.io-index"
--checksum = "6a63141b184f7e71162a0f9717d7a1e20a22aa0b8d7fc04ec26b9b25679d4745"
--dependencies = [
-- "anyhow",
-- "async-trait",
-- "bytes",
-- "futures",
-- "http 1.4.0",
-- "http-body 1.0.1",
-- "http-body-util",
-- "hyper 1.9.0",
-- "rustls 0.22.4",
-- "tokio",
-- "tokio-rustls 0.25.0",
-- "tracing",
-- "wasmtime",
-- "wasmtime-wasi",
-- "wasmtime-wasi-io",
-- "webpki-roots 0.26.6",
 + "windows-sys 0.61.2",
+ ]
+ 
+ [[package]]
+ name = "wasmtime-wasi-http"
+-version = "36.0.10"
++version = "50.0.1"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "6a63141b184f7e71162a0f9717d7a1e20a22aa0b8d7fc04ec26b9b25679d4745"
++checksum = "b8dcf39dbdea6ced0c3a727b1815ae163828b01b053e04c0af388429b3961eeb"
+ dependencies = [
+- "anyhow",
+  "async-trait",
+  "bytes",
+  "futures",
+- "http 1.4.0",
++ "http 1.5.0",
+  "http-body 1.0.1",
+  "http-body-util",
+  "hyper 1.9.0",
+- "rustls 0.22.4",
++ "pin-project-lite",
++ "rustix 1.1.4",
++ "rustls 0.23.46",
+  "tokio",
+- "tokio-rustls 0.25.0",
++ "tokio-rustls 0.26.6",
++ "tokio-util",
+  "tracing",
+  "wasmtime",
+  "wasmtime-wasi",
+  "wasmtime-wasi-io",
+- "webpki-roots 0.26.6",
++ "webpki-roots 1.0.12",
  ]
  
  [[package]]
@@ -1858,7 +2190,8 @@ index f8bd287..389251e 100644
  [[package]]
  name = "wast"
 -version = "35.0.2"
--source = "registry+https://github.com/rust-lang/crates.io-index"
++version = "263.0.0"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
 -checksum = "2ef140f1b49946586078353a453a1d28ba90adfc54dde75710bc1931de204d68"
 -dependencies = [
 - "leb128",
@@ -1867,8 +2200,7 @@ index f8bd287..389251e 100644
 -[[package]]
 -name = "wast"
 -version = "249.0.0"
-+version = "263.0.0"
- source = "registry+https://github.com/rust-lang/crates.io-index"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
 -checksum = "2474a321bf9ae2808e9fa23ac4ec2b27300e70985e30bcb5a38d43b76bfc901a"
 +checksum = "69d90bcf581b501aa1c358bc5dc0faa979cd375796908860ebcb6d1d70b907c7"
  dependencies = [
@@ -1893,7 +2225,23 @@ index f8bd287..389251e 100644
  ]
  
  [[package]]
-@@ -8104,47 +8030,6 @@ dependencies = [
+@@ -8065,6 +8021,15 @@ dependencies = [
+  "rustls-pki-types",
+ ]
+ 
++[[package]]
++name = "webpki-roots"
++version = "1.0.12"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "7265c9301c16a8711c992c2d8da90ee77ef54b1ed51482d6dfeb00dc756b1297"
++dependencies = [
++ "rustls-pki-types",
++]
++
+ [[package]]
+ name = "weezl"
+ version = "0.1.8"
+@@ -8104,47 +8069,6 @@ dependencies = [
   "libc",
  ]
  
@@ -1941,7 +2289,7 @@ index f8bd287..389251e 100644
  [[package]]
  name = "winapi"
  version = "0.3.9"
-@@ -8176,26 +8061,6 @@ version = "0.4.0"
+@@ -8176,26 +8100,6 @@ version = "0.4.0"
  source = "registry+https://github.com/rust-lang/crates.io-index"
  checksum = "712e227841d057c1ee1cd2fb22fa7e5a5461ae8e48fa2ca79ec42cfc1931183f"
  
@@ -1968,7 +2316,7 @@ index f8bd287..389251e 100644
  [[package]]
  name = "windows-core"
  version = "0.52.0"
-@@ -8268,15 +8133,6 @@ dependencies = [
+@@ -8268,15 +8172,6 @@ dependencies = [
   "windows-targets 0.52.6",
  ]
  
@@ -1984,7 +2332,7 @@ index f8bd287..389251e 100644
  [[package]]
  name = "windows-sys"
  version = "0.61.2"
-@@ -8310,30 +8166,13 @@ dependencies = [
+@@ -8310,30 +8205,13 @@ dependencies = [
   "windows_aarch64_gnullvm 0.52.6",
   "windows_aarch64_msvc 0.52.6",
   "windows_i686_gnu 0.52.6",
@@ -2016,7 +2364,7 @@ index f8bd287..389251e 100644
  [[package]]
  name = "windows_aarch64_gnullvm"
  version = "0.48.5"
-@@ -8346,12 +8185,6 @@ version = "0.52.6"
+@@ -8346,12 +8224,6 @@ version = "0.52.6"
  source = "registry+https://github.com/rust-lang/crates.io-index"
  checksum = "32a4622180e7a0ec044bb555404c800bc9fd9ec262ec147edd5989ccd0c02cd3"
  
@@ -2029,7 +2377,7 @@ index f8bd287..389251e 100644
  [[package]]
  name = "windows_aarch64_msvc"
  version = "0.48.5"
-@@ -8364,12 +8197,6 @@ version = "0.52.6"
+@@ -8364,12 +8236,6 @@ version = "0.52.6"
  source = "registry+https://github.com/rust-lang/crates.io-index"
  checksum = "09ec2a7bb152e2252b53fa7803150007879548bc709c039df7627cabbd05d469"
  
@@ -2042,7 +2390,7 @@ index f8bd287..389251e 100644
  [[package]]
  name = "windows_i686_gnu"
  version = "0.48.5"
-@@ -8382,24 +8209,12 @@ version = "0.52.6"
+@@ -8382,24 +8248,12 @@ version = "0.52.6"
  source = "registry+https://github.com/rust-lang/crates.io-index"
  checksum = "8e9b5ad5ab802e97eb8e295ac6720e509ee4c243f69d781394014ebfe8bbfa0b"
  
@@ -2067,7 +2415,7 @@ index f8bd287..389251e 100644
  [[package]]
  name = "windows_i686_msvc"
  version = "0.48.5"
-@@ -8412,12 +8227,6 @@ version = "0.52.6"
+@@ -8412,12 +8266,6 @@ version = "0.52.6"
  source = "registry+https://github.com/rust-lang/crates.io-index"
  checksum = "240948bc05c5e7c6dabba28bf89d89ffce3e303022809e73deaefe4f6ec56c66"
  
@@ -2080,7 +2428,7 @@ index f8bd287..389251e 100644
  [[package]]
  name = "windows_x86_64_gnu"
  version = "0.48.5"
-@@ -8430,12 +8239,6 @@ version = "0.52.6"
+@@ -8430,12 +8278,6 @@ version = "0.52.6"
  source = "registry+https://github.com/rust-lang/crates.io-index"
  checksum = "147a5c80aabfbf0c7d901cb5895d1de30ef2907eb21fbbab29ca94c5b08b1a78"
  
@@ -2093,7 +2441,7 @@ index f8bd287..389251e 100644
  [[package]]
  name = "windows_x86_64_gnullvm"
  version = "0.48.5"
-@@ -8448,12 +8251,6 @@ version = "0.52.6"
+@@ -8448,12 +8290,6 @@ version = "0.52.6"
  source = "registry+https://github.com/rust-lang/crates.io-index"
  checksum = "24d5b23dc417412679681396f2b49f3de8c1473deb516bd34410872eff51ed0d"
  
@@ -2106,7 +2454,7 @@ index f8bd287..389251e 100644
  [[package]]
  name = "windows_x86_64_msvc"
  version = "0.48.5"
-@@ -8466,12 +8263,6 @@ version = "0.52.6"
+@@ -8466,12 +8302,6 @@ version = "0.52.6"
  source = "registry+https://github.com/rust-lang/crates.io-index"
  checksum = "589f6da84c646204747d1270a2a5661ea66ed1cced2631d546fdfb155959f9ec"
  
@@ -2119,7 +2467,7 @@ index f8bd287..389251e 100644
  [[package]]
  name = "winnow"
  version = "0.5.40"
-@@ -8512,16 +8303,6 @@ version = "0.0.19"
+@@ -8512,16 +8342,6 @@ version = "0.0.19"
  source = "registry+https://github.com/rust-lang/crates.io-index"
  checksum = "d135d17ab770252ad95e9a872d365cf3090e3be864a34ab46f48555993efc904"
  
@@ -2136,7 +2484,7 @@ index f8bd287..389251e 100644
  [[package]]
  name = "wit-bindgen"
  version = "0.51.0"
-@@ -8618,28 +8399,29 @@ dependencies = [
+@@ -8618,28 +8438,29 @@ dependencies = [
  ]
  
  [[package]]
@@ -2175,7 +2523,7 @@ index f8bd287..389251e 100644
  dependencies = [
   "anyhow",
   "id-arena",
-@@ -8650,7 +8432,7 @@ dependencies = [
+@@ -8650,7 +8471,7 @@ dependencies = [
   "serde_derive",
   "serde_json",
   "unicode-xid",
@@ -2184,7 +2532,7 @@ index f8bd287..389251e 100644
  ]
  
  [[package]]
-@@ -8672,17 +8454,30 @@ dependencies = [
+@@ -8672,17 +8493,30 @@ dependencies = [
  ]
  
  [[package]]
@@ -2220,7 +2568,7 @@ index f8bd287..389251e 100644
  [[package]]
  name = "xattr"
  version = "1.3.1"
-@@ -8700,6 +8495,29 @@ version = "0.8.12"
+@@ -8700,6 +8534,29 @@ version = "0.8.12"
  source = "registry+https://github.com/rust-lang/crates.io-index"
  checksum = "6a5cbf750400958819fb6178eaa83bee5cd9c29a26a40cc241df8c70fdd46984"
  
@@ -2250,7 +2598,7 @@ index f8bd287..389251e 100644
  [[package]]
  name = "zerocopy"
  version = "0.7.35"
-@@ -8741,12 +8559,66 @@ dependencies = [
+@@ -8741,12 +8598,66 @@ dependencies = [
   "syn 2.0.117",
  ]
  
@@ -2318,7 +2666,7 @@ index f8bd287..389251e 100644
  name = "zmij"
  version = "1.0.21"
 diff --git a/Cargo.toml b/Cargo.toml
-index b753dfc..3c403a8 100644
+index b753dfc..4bf8e46 100644
 --- a/Cargo.toml
 +++ b/Cargo.toml
 @@ -53,9 +53,9 @@ tokio-util = { version = "0.7.18", default-features = false }
@@ -2330,15 +2678,23 @@ index b753dfc..3c403a8 100644
 -wasmtime-wasi-http = { version = "36.0.10" }
 +wasmtime = { version = "=50.0.1", features = ["async"] }
 +wasmtime-wasi = { version = "=50.0.1", default-features = false, features = ["p3"] }
-+wasmtime-wasi-http = { version = "=50.0.1" }
++wasmtime-wasi-http = { version = "=50.0.1", default-features = false, features = ["p3", "component-model-async", "default-send-request"] }
  
  [profile.release]
  panic = "abort"
 diff --git a/crates/containerd-shim-wasmtime/Cargo.toml b/crates/containerd-shim-wasmtime/Cargo.toml
-index 8d031bd..8375b65 100644
+index 8d031bd..782a062 100644
 --- a/crates/containerd-shim-wasmtime/Cargo.toml
 +++ b/crates/containerd-shim-wasmtime/Cargo.toml
-@@ -14,12 +14,6 @@ tokio-util = { workspace = true, features = ["rt"] }
+@@ -9,17 +9,14 @@ containerd-shim-wasm = { workspace = true, features = ["opentelemetry"] }
+ libc = { workspace = true }
+ log = { workspace = true }
+ hyper = { workspace = true }
++http-body-util = "0.1"
++futures = "0.3"
++wasmtime-wasi-http = { workspace = true }
+ tokio = { workspace = true, features = ["signal", "macros"] }
+ tokio-util = { workspace = true, features = ["rt"] }
  
  wasmtime = { workspace = true }
  wasmtime-wasi = { workspace = true }
@@ -2351,11 +2707,366 @@ index 8d031bd..8375b65 100644
  
  [[bin]]
  name = "containerd-shim-wasmtime-v1"
+diff --git a/crates/containerd-shim-wasmtime/src/http_proxy.rs b/crates/containerd-shim-wasmtime/src/http_proxy.rs
+index 54a3356..0a59dc4 100644
+--- a/crates/containerd-shim-wasmtime/src/http_proxy.rs
++++ b/crates/containerd-shim-wasmtime/src/http_proxy.rs
+@@ -1,240 +1,131 @@
+-// Heavily inspired by wasmtime serve command:
+-// https://github.com/bytecodealliance/wasmtime/blob/main/src/commands/serve.rs
+-
+-use std::collections::HashMap;
+-use std::net::{IpAddr, SocketAddr};
++use std::future::{pending, poll_fn};
++use std::net::SocketAddr;
+ use std::sync::Arc;
+-use std::sync::atomic::{AtomicU64, Ordering};
+-use std::time::Duration;
+ 
+-use anyhow::{Result, bail};
+-use containerd_shim_wasm::sandbox::context::RuntimeContext;
++use anyhow::{Context, Result};
++use futures::channel::oneshot;
++use http_body_util::{BodyExt, Empty};
++use hyper::body::Incoming;
+ use hyper::server::conn::http1;
+-use tokio::net::{TcpListener, TcpStream};
++use hyper::service::service_fn;
++use hyper::{Request, Response, StatusCode};
++use tokio::net::TcpListener;
++use tokio::sync::Semaphore;
++use tokio::task::JoinSet;
+ use tokio_util::sync::CancellationToken;
+-use tokio_util::task::TaskTracker;
+-use wasmtime::Store;
+-use wasmtime::component::ResourceTable;
+-use wasmtime_wasi_http::bindings::ProxyPre;
+-use wasmtime_wasi_http::bindings::http::types::Scheme;
+-use wasmtime_wasi_http::body::HyperOutgoingBody;
++use wasmtime::{AsContextMut, Store};
++use wasmtime_wasi_http::handler::{Prepared, Proxy};
+ use wasmtime_wasi_http::io::TokioIo;
+-use wasmtime_wasi_http::{WasiHttpCtx, WasiHttpView};
+-
+-use crate::instance::{WasiPreview2Ctx, envs_from_ctx};
+-
+-const DEFAULT_ADDR: SocketAddr =
+-    SocketAddr::new(IpAddr::V4(std::net::Ipv4Addr::new(0, 0, 0, 0)), 8080);
+-
+-const DEFAULT_BACKLOG: u32 = 100;
++use wasmtime_wasi_http::p3::bindings::ServicePre;
++use wasmtime_wasi_http::{WasiBody, WasiHttpView};
+ 
+-type Request = hyper::Request<hyper::body::Incoming>;
++use crate::instance::WasiPreview3Ctx;
+ 
+-fn is_connection_error(e: &std::io::Error) -> bool {
+-    matches!(
+-        e.kind(),
+-        std::io::ErrorKind::ConnectionRefused
+-            | std::io::ErrorKind::ConnectionAborted
+-            | std::io::ErrorKind::ConnectionReset
+-    )
+-}
+-
+-// [From axum](https://github.com/tokio-rs/axum/blob/280d16a61059f57230819a79b15aa12a263e8cca/axum/src/serve.rs#L425)
+-async fn tcp_accept(listener: &TcpListener) -> Option<TcpStream> {
+-    match listener.accept().await {
+-        Ok((stream, _addr)) => Some(stream),
+-        Err(e) => {
+-            if is_connection_error(&e) {
+-                return None;
+-            }
+-
+-            // [From `hyper::Server` in 0.14](https://github.com/hyperium/hyper/blob/v0.14.27/src/server/tcp.rs#L186)
+-            //
+-            // > A possible scenario is that the process has hit the max open files
+-            // > allowed, and so trying to accept a new connection will fail with
+-            // > `EMFILE`. In some cases, it's preferable to just wait for some time, if
+-            // > the application will likely close some files (or connections), and try
+-            // > to accept the connection again. If this option is `true`, the error
+-            // > will be logged at the `error` level, since it is still a big deal,
+-            // > and then the listener will sleep for 1 second.
+-            log::error!("accept error: {e}");
+-            tokio::time::sleep(Duration::from_secs(1)).await;
+-            None
+-        }
+-    }
++struct Host {
++    service: ServicePre<WasiPreview3Ctx>,
++    args: Vec<String>,
++    env: Vec<(String, String)>,
++    capacity: Arc<Semaphore>,
+ }
+ 
+-pub(crate) async fn serve_conn(
+-    ctx: &impl RuntimeContext,
+-    instance: ProxyPre<WasiPreview2Ctx>,
+-    cancel: CancellationToken,
+-) -> Result<()> {
+-    let mut env = envs_from_ctx(ctx).into_iter().collect::<HashMap<_, _>>();
+-
+-    // Consume env variables for Proxy server settings before passing it to handler
+-    let addr = env
+-        .remove("WASMTIME_HTTP_PROXY_SOCKET_ADDR")
+-        .and_then(|v| v.parse().ok())
+-        .unwrap_or(DEFAULT_ADDR);
+-    let backlog = env
+-        .remove("WASMTIME_HTTP_BACKLOG")
+-        .and_then(|v| v.parse().ok())
+-        .unwrap_or(DEFAULT_BACKLOG);
+-
+-    let socket = match addr {
+-        SocketAddr::V4(_) => tokio::net::TcpSocket::new_v4()?,
+-        SocketAddr::V6(_) => tokio::net::TcpSocket::new_v6()?,
+-    };
+-
+-    // Conditionally enable `SO_REUSEADDR` depending on the current
+-    // platform. On Unix we want this to be able to rebind an address in
+-    // the `TIME_WAIT` state which can happen then a server is killed with
+-    // active TCP connections and then restarted. On Windows though if
+-    // `SO_REUSEADDR` is specified then it enables multiple applications to
+-    // bind the port at the same time which is not something we want. Hence
+-    // this is conditionally set based on the platform (and deviates from
+-    // Tokio's default from always-on).
+-    socket.set_reuseaddr(!cfg!(windows))?;
+-    socket.bind(addr)?;
+-
+-    let listener = socket.listen(backlog)?;
+-    let tracker = TaskTracker::new();
+-
+-    log::info!("Serving HTTP on http://{}/", listener.local_addr()?);
+-
+-    let env = env.into_iter().collect();
+-    let handler = Arc::new(ProxyHandler::new(instance, env, tracker.clone()));
+-
+-    loop {
+-        let stream = tokio::select! {
+-            conn = tcp_accept(&listener) => {
+-                match conn {
+-                    Some(conn) => conn,
+-                    None => continue,
+-                }
++impl Host {
++    async fn handle(self: Arc<Self>, request: Request<Incoming>) -> Result<Response<WasiBody>> {
++        let permit = self.capacity.clone().acquire_owned().await?;
++        let ctx = WasiPreview3Ctx::new(&self.args, &self.env)?;
++        let mut store = Store::new(self.service.engine(), ctx);
++        let proxy = Proxy::P3(self.service.instantiate_async(&mut store).await?);
++        let request = request.map(|body| body.map_err(Into::into).boxed_unsync());
++        let (sender, receiver) = oneshot::channel();
++        // Drive the store independently so Hyper can read a streaming response
++        // while the component is still writing the body or trailers.
++        tokio::spawn(async move {
++            let _permit = permit;
++            let result: wasmtime::Result<()> = async {
++                let work = Prepared::new(
++                    store.as_context_mut(),
++                    &proxy,
++                    request,
++                    WasiPreview3Ctx::http,
++                    sender,
++                )?;
++                store
++                    .run_concurrent(async |accessor| {
++                        work.run(accessor, pending()).await?;
++                        poll_fn(|cx| accessor.poll_no_interesting_tasks(cx)).await;
++                        Ok::<_, wasmtime::Error>(())
++                    })
++                    .await??;
++                Ok(())
+             }
+-            _ = cancel.cancelled() => {
+-                break;
+-            }
+-        };
+-
+-        let stream = TokioIo::new(stream);
+-        let h = handler.clone();
+-
+-        tracker.spawn(async {
+-            if let Err(e) = http1::Builder::new()
+-                .keep_alive(true)
+-                .serve_connection(
+-                    stream,
+-                    hyper::service::service_fn(move |req| h.clone().handle_request(req)),
+-                )
+-                .await
+-            {
+-                log::error!("error: {e:?}");
++            .await;
++            if let Err(e) = result {
++                log::error!("HTTP component failed: {e:#}");
+             }
+         });
++        Ok(receiver.await??)
+     }
+-
+-    tracker.close();
+-    tracker.wait().await;
+-
+-    Ok(())
+ }
+ 
+-struct ProxyHandler {
+-    instance_pre: ProxyPre<WasiPreview2Ctx>,
+-    next_id: AtomicU64,
++pub(crate) async fn serve(
++    args: &[String],
+     env: Vec<(String, String)>,
+-    tracker: TaskTracker,
+-}
+-
+-impl ProxyHandler {
+-    fn new(
+-        instance_pre: ProxyPre<WasiPreview2Ctx>,
+-        env: Vec<(String, String)>,
+-        tracker: TaskTracker,
+-    ) -> Self {
+-        ProxyHandler {
+-            instance_pre,
+-            env,
+-            tracker,
+-            next_id: AtomicU64::from(0),
+-        }
+-    }
+-
+-    fn wasi_store_for_request(&self, req_id: u64) -> Store<WasiPreview2Ctx> {
+-        let engine = self.instance_pre.engine();
+-        let mut builder = wasmtime_wasi::WasiCtxBuilder::new();
+-
+-        builder.envs(&self.env);
+-        builder.env("REQUEST_ID", req_id.to_string());
+-
+-        let ctx = WasiPreview2Ctx {
+-            wasi_ctx: builder.build(),
+-            wasi_http: WasiHttpCtx::new(),
+-            resource_table: ResourceTable::default(),
+-        };
+-
+-        Store::new(engine, ctx)
+-    }
+-
+-    async fn handle_request(
+-        self: Arc<Self>,
+-        req: Request,
+-    ) -> Result<hyper::Response<HyperOutgoingBody>> {
+-        let (sender, receiver) = tokio::sync::oneshot::channel();
+-
+-        let req_id = self.next_req_id();
+-
+-        log::trace!(
+-            "Request {req_id} handling {} to {}",
+-            req.method(),
+-            req.uri()
+-        );
+-
+-        let mut store = self.wasi_store_for_request(req_id);
+-
+-        let req = store.data_mut().new_incoming_request(Scheme::Http, req)?;
+-        let out = store.data_mut().new_response_outparam(sender)?;
+-        let proxy = self.instance_pre.instantiate_async(&mut store).await?;
+-
+-        let task = self.tracker.spawn(async move {
+-            if let Err(e) = proxy
+-                .wasi_http_incoming_handler()
+-                .call_handle(store, req, out)
+-                .await
+-            {
+-                log::error!("[{req_id}] :: {e:#?}");
+-                return Err(e);
+-            }
+-
+-            Ok(())
+-        });
+-
+-        match receiver.await {
+-            Ok(Ok(resp)) => Ok(resp),
+-            Ok(Err(e)) => Err(e.into()),
+-            Err(_) => {
+-                // An error in the receiver (`RecvError`) only indicates that the
+-                // task exited before a response was sent (i.e., the sender was
+-                // dropped); it does not describe the underlying cause of failure.
+-                // Instead we retrieve and propagate the error from inside the task
+-                // which should more clearly tell the user what went wrong. Note
+-                // that we assume the task has already exited at this point so the
+-                // `await` should resolve immediately.
+-                let e = match task.await {
+-                    Ok(e) => {
+-                        e.expect_err("if the receiver has an error, the task must have failed")
++    service: ServicePre<WasiPreview3Ctx>,
++    cancel: &CancellationToken,
++) -> Result<()> {
++    let addr: SocketAddr = env
++        .iter()
++        .rev()
++        .find(|(name, _)| name == "WASMTIME_HTTP_PROXY_SOCKET_ADDR")
++        .map_or("0.0.0.0:8080", |(_, value)| value.as_str())
++        .parse()
++        .context("invalid WASMTIME_HTTP_PROXY_SOCKET_ADDR")?;
++    let listener = TcpListener::bind(addr)
++        .await
++        .with_context(|| format!("binding HTTP listener at {addr}"))?;
++    let host = Arc::new(Host {
++        service,
++        args: args.to_vec(),
++        env,
++        capacity: Arc::new(Semaphore::new(32)),
++    });
++    let mut connections = JoinSet::new();
++    loop {
++        tokio::select! {
++            _ = cancel.cancelled() => break,
++            Some(_) = connections.join_next(), if !connections.is_empty() => (),
++            accepted = listener.accept(), if connections.len() < 128 => {
++                let (socket, _) = accepted?;
++                let host = host.clone();
++                let cancel = cancel.clone();
++                connections.spawn(async move {
++                    let service = service_fn(move |request| {
++                        let host = host.clone();
++                        async move {
++                            let response = host.handle(request).await.unwrap_or_else(|e| {
++                                log::warn!("HTTP handler failed: {e:#}");
++                                let mut response = Response::new(Empty::new().map_err(|e| match e {}).boxed_unsync());
++                                *response.status_mut() = StatusCode::INTERNAL_SERVER_ERROR;
++                                response
++                            });
++                            Ok::<_, std::convert::Infallible>(response)
++                        }
++                    });
++                    let connection = http1::Builder::new().serve_connection(TokioIo::new(socket), service);
++                    tokio::pin!(connection);
++                    let result = tokio::select! {
++                        result = &mut connection => result,
++                        _ = cancel.cancelled() => {
++                            connection.as_mut().graceful_shutdown();
++                            connection.await
++                        }
++                    };
++                    if let Err(e) = result {
++                        log::debug!("HTTP connection ended: {e}");
+                     }
+-                    Err(e) => e.into(),
+-                };
+-
+-                bail!("guest never invoked `response-outparam::set` method: {e:?}")
++                });
+             }
+         }
+     }
+-
+-    fn next_req_id(&self) -> u64 {
+-        self.next_id.fetch_add(1, Ordering::Relaxed)
+-    }
++    while connections.join_next().await.is_some() {}
++    Ok(())
+ }
 diff --git a/crates/containerd-shim-wasmtime/src/instance.rs b/crates/containerd-shim-wasmtime/src/instance.rs
-index 0c48e94..6115d84 100644
+index 0c48e94..9325ce1 100644
 --- a/crates/containerd-shim-wasmtime/src/instance.rs
 +++ b/crates/containerd-shim-wasmtime/src/instance.rs
-@@ -1,55 +1,17 @@
+@@ -1,55 +1,18 @@
  use std::hash::Hash;
  use std::sync::LazyLock;
  
@@ -2411,10 +3122,11 @@ index 0c48e94..6115d84 100644
 -    }
 -}
 -
++use wasmtime_wasi_http::{WasiHttpCtx, WasiHttpCtxView, WasiHttpView};
  pub struct WasmtimeShim;
  
  pub struct WasmtimeCompiler(wasmtime::Engine);
-@@ -66,8 +28,8 @@ impl Default for WasmtimeSandbox {
+@@ -66,8 +29,8 @@ impl Default for WasmtimeSandbox {
          // Disable Wasmtime parallel compilation for the tests
          // see https://github.com/containerd/runwasi/pull/405#issuecomment-1928468714 for details
          config.parallel_compilation(!cfg!(test));
@@ -2425,7 +3137,7 @@ index 0c48e94..6115d84 100644
  
          if use_pooling_allocator_by_default() {
              let cfg = wasmtime::PoolingAllocationConfig::default();
-@@ -83,25 +45,23 @@ impl Default for WasmtimeSandbox {
+@@ -83,25 +46,34 @@ impl Default for WasmtimeSandbox {
      }
  }
  
@@ -2433,29 +3145,42 @@ index 0c48e94..6115d84 100644
 +pub struct WasiPreview3Ctx {
      pub(crate) wasi_ctx: WasiCtx,
 -    pub(crate) wasi_http: WasiHttpCtx,
++    http: WasiHttpCtx,
      pub(crate) resource_table: ResourceTable,
  }
  
 -impl WasiPreview2Ctx {
-+impl WasiPreview3Ctx {
-     pub fn new(ctx: &impl RuntimeContext) -> Result<Self> {
+-    pub fn new(ctx: &impl RuntimeContext) -> Result<Self> {
 -        log::debug!("Creating new WasiPreview2Ctx");
-+        log::debug!("Creating new WasiPreview3Ctx");
++impl WasiPreview3Ctx {
++    pub(crate) fn new(args: &[String], env: &[(String, String)]) -> Result<Self> {
          Ok(Self {
-             wasi_ctx: wasi_builder(ctx)?.build(),
+-            wasi_ctx: wasi_builder(ctx)?.build(),
 -            wasi_http: WasiHttpCtx::new(),
++            wasi_ctx: wasi_builder(args, env)?.build(),
++            http: WasiHttpCtx::default(),
              resource_table: ResourceTable::default(),
          })
      }
  }
  
++impl WasiHttpView for WasiPreview3Ctx {
++    fn http(&mut self) -> WasiHttpCtxView<'_> {
++        WasiHttpCtxView {
++            ctx: &mut self.http,
++            table: &mut self.resource_table,
++            hooks: Default::default(),
++        }
++    }
++}
++
  /// This impl is required to use wasmtime_wasi::WasiView trait.
 -impl WasiView for WasiPreview2Ctx {
 +impl WasiView for WasiPreview3Ctx {
      fn ctx(&mut self) -> WasiCtxView<'_> {
          WasiCtxView {
              ctx: &mut self.wasi_ctx,
-@@ -110,16 +70,6 @@ impl WasiView for WasiPreview2Ctx {
+@@ -110,16 +82,6 @@ impl WasiView for WasiPreview2Ctx {
      }
  }
  
@@ -2472,7 +3197,7 @@ index 0c48e94..6115d84 100644
  impl Shim for WasmtimeShim {
      fn name() -> &'static str {
          "wasmtime"
-@@ -138,8 +88,8 @@ impl Shim for WasmtimeShim {
+@@ -138,8 +100,8 @@ impl Shim for WasmtimeShim {
          // Disable Wasmtime parallel compilation for the tests
          // see https://github.com/containerd/runwasi/pull/405#issuecomment-1928468714 for details
          config.parallel_compilation(!cfg!(test));
@@ -2483,18 +3208,18 @@ index 0c48e94..6115d84 100644
  
          let engine = wasmtime::Engine::new(&config)
              .expect("failed to create wasmtime precompilation engine");
-@@ -189,7 +139,9 @@ impl Compiler for WasmtimeCompiler {
+@@ -189,7 +151,9 @@ impl Compiler for WasmtimeCompiler {
              }
  
              let compiled_layer = match WasmBinaryType::from_bytes(&layer.layer) {
 -                Some(WasmBinaryType::Module) => self.0.precompile_module(&layer.layer)?,
 +                Some(WasmBinaryType::Module) => {
-+                    bail!("unsupported WASI version: expected a WASI 0.3 command component")
++                    bail!("unsupported WASI version: expected a WASI 0.3 component")
 +                }
                  Some(WasmBinaryType::Component) => self.0.precompile_component(&layer.layer)?,
                  None => {
                      log::warn!("Unknown WASM binary type");
-@@ -205,115 +157,34 @@ impl Compiler for WasmtimeCompiler {
+@@ -205,115 +169,41 @@ impl Compiler for WasmtimeCompiler {
  }
  
  impl WasmtimeSandbox {
@@ -2599,17 +3324,23 @@ index 0c48e94..6115d84 100644
 -                log::debug!("running exported function {func:?} {start_func:?}");
 -                start_func.call_async(&mut store, &[], &mut []).await
 -            }
--        };
--
--        status.into_error_code()
-+        let wasi_ctx = WasiPreview3Ctx::new(ctx)?;
-+        let (mut store, linker) = store_for_context(&self.engine, wasi_ctx)?;
-+        // Only P3 imports and command exports are accepted; no P1/P2 fallback.
++        let mut linker = component::Linker::new(&self.engine);
++        wasmtime_wasi::p3::add_to_linker(&mut linker)?;
++        wasmtime_wasi_http::p3::add_to_linker(&mut linker)?;
 +        let pre = linker
 +            .instantiate_pre(&component)
 +            .context("cannot link component: this runtime supports WASI 0.3 only")?;
-+        let command = wasmtime_wasi::p3::bindings::CommandPre::new(pre)
-+            .context("unsupported component: expected wasi:cli/run@0.3.x")?;
++        let env = envs_from_ctx(ctx);
++        // Preserve command semantics for components exporting both entry points.
++        let Ok(command) = wasmtime_wasi::p3::bindings::CommandPre::new(pre.clone()) else {
++            let service = wasmtime_wasi_http::p3::bindings::ServicePre::new(pre)
++                .context("expected wasi:cli/run@0.3.x or wasi:http/handler@0.3.x")?;
++            crate::http_proxy::serve(ctx.args(), env, service, &self.cancel).await?;
++            return Ok(0);
+         };
+-
+-        status.into_error_code()
++        let mut store = Store::new(&self.engine, WasiPreview3Ctx::new(ctx.args(), &env)?);
 +        let command = command.instantiate_async(&mut store).await?;
 +        let result = store
 +            .run_concurrent(async |store| command.wasi_cli_run().call_run(store).await)
@@ -2629,48 +3360,68 @@ index 0c48e94..6115d84 100644
      async fn execute_component(
          &self,
          ctx: &impl RuntimeContext,
-@@ -357,9 +228,7 @@ impl WasmtimeSandbox {
+@@ -357,9 +247,7 @@ impl WasmtimeSandbox {
          if precompiled {
              match wasmtime::Engine::detect_precompiled(wasm_binary) {
                  Some(Precompiled::Module) => {
 -                    log::info!("using precompiled module");
 -                    let module = unsafe { Module::deserialize(&self.engine, wasm_binary) }?;
 -                    self.execute_module(ctx, module, &func).await
-+                    bail!("unsupported WASI version: expected a WASI 0.3 command component")
++                    bail!("unsupported WASI version: expected a WASI 0.3 component")
                  }
                  Some(Precompiled::Component) => {
                      log::info!("using precompiled component");
-@@ -373,9 +242,7 @@ impl WasmtimeSandbox {
+@@ -373,9 +261,7 @@ impl WasmtimeSandbox {
          } else {
              match WasmBinaryType::from_bytes(wasm_binary) {
                  Some(WasmBinaryType::Module) => {
 -                    log::debug!("loading wasm module");
 -                    let module = Module::from_binary(&self.engine, wasm_binary)?;
 -                    self.execute_module(ctx, module, &func).await
-+                    bail!("unsupported WASI version: expected a WASI 0.3 command component")
++                    bail!("unsupported WASI version: expected a WASI 0.3 component")
                  }
                  Some(WasmBinaryType::Component) => {
                      let component = Component::from_binary(&self.engine, wasm_binary)?;
-@@ -407,7 +274,7 @@ fn store_for_context<T: WasiView + 'static>(
- 
-     log::debug!("init linker");
-     let mut linker = component::Linker::new(engine);
--    wasmtime_wasi::p2::add_to_linker_async(&mut linker)?;
-+    wasmtime_wasi::p3::add_to_linker(&mut linker)?;
- 
-     Ok((store, linker))
+@@ -399,39 +285,27 @@ pub(crate) fn envs_from_ctx(ctx: &impl RuntimeContext) -> Vec<(String, String)>
+         .collect()
  }
-@@ -418,8 +285,7 @@ fn wasi_builder(ctx: &impl RuntimeContext) -> Result<WasiCtxBuilder, anyhow::Err
+ 
+-fn store_for_context<T: WasiView + 'static>(
+-    engine: &wasmtime::Engine,
+-    ctx: T,
+-) -> Result<(Store<T>, component::Linker<T>)> {
+-    let store = Store::new(engine, ctx);
+-
+-    log::debug!("init linker");
+-    let mut linker = component::Linker::new(engine);
+-    wasmtime_wasi::p2::add_to_linker_async(&mut linker)?;
+-
+-    Ok((store, linker))
+-}
+-
+-fn wasi_builder(ctx: &impl RuntimeContext) -> Result<WasiCtxBuilder, anyhow::Error> {
++fn wasi_builder(
++    args: &[String],
++    env: &[(String, String)],
++) -> Result<WasiCtxBuilder, anyhow::Error> {
+     // TODO: make this more configurable (e.g. allow the user to specify the
+     // preopened directories and their permissions)
      // https://github.com/containerd/runwasi/issues/413
      log::debug!("building WASI context");
  
 -    let file_perms = wasmtime_wasi::FilePerms::all();
 -    let dir_perms = wasmtime_wasi::DirPerms::all();
+-    let envs = envs_from_ctx(ctx);
 +    let perms = wasmtime_wasi::FsPerms::ReadWrite;
-     let envs = envs_from_ctx(ctx);
  
      let mut builder = WasiCtxBuilder::new();
-@@ -431,7 +297,7 @@ fn wasi_builder(ctx: &impl RuntimeContext) -> Result<WasiCtxBuilder, anyhow::Err
+     builder
+-        .args(ctx.args())
+-        .envs(&envs)
++        .args(args)
++        .envs(env)
+         .inherit_stdio()
+         .inherit_network()
          .allow_tcp(true)
          .allow_udp(true)
          .allow_ip_name_lookup(true)
@@ -2679,7 +3430,7 @@ index 0c48e94..6115d84 100644
  
      log::debug!("WASI context built successfully");
      Ok(builder)
-@@ -494,3 +360,81 @@ impl IntoErrorCode for Result<()> {
+@@ -494,3 +368,130 @@ impl IntoErrorCode for Result<()> {
          self.map(|_| 0).into_error_code()
      }
  }
@@ -2748,6 +3499,55 @@ index 0c48e94..6115d84 100644
 +    }
 +
 +    #[tokio::test]
++    #[ignore = "set WASIP3_TEST_HTTP_COMPONENT to the Hello, WASI! handler"]
++    async fn serves_p3_http_requests_and_stops_on_cancel() {
++        use std::time::Duration;
++
++        use tokio::io::{AsyncReadExt, AsyncWriteExt};
++        use tokio::net::TcpStream;
++
++        let path = std::env::var("WASIP3_TEST_HTTP_COMPONENT").unwrap();
++        let addr = std::net::TcpListener::bind("127.0.0.1:0")
++            .unwrap()
++            .local_addr()
++            .unwrap();
++        let ctx = Context {
++            args: vec![path],
++            env: vec![format!("WASMTIME_HTTP_PROXY_SOCKET_ADDR={addr}")],
++        };
++        let shim = WasmtimeSandbox::default();
++        let cancel = shim.cancel.clone();
++        let server = tokio::spawn(async move { shim.run_wasi(&ctx).await });
++        let request = || async {
++            let mut socket = loop {
++                match TcpStream::connect(addr).await {
++                    Ok(socket) => break socket,
++                    Err(e) if e.kind() == std::io::ErrorKind::ConnectionRefused => {
++                        tokio::time::sleep(Duration::from_millis(20)).await;
++                    }
++                    Err(e) => panic!("{e}"),
++                }
++            };
++            socket
++                .write_all(b"GET / HTTP/1.0\r\nHost: localhost\r\n\r\n")
++                .await
++                .unwrap();
++            let mut response = String::new();
++            socket.read_to_string(&mut response).await.unwrap();
++            let (headers, body) = response.split_once("\r\n\r\n").unwrap();
++            assert!(headers.lines().next().unwrap().contains(" 200 "));
++            assert_eq!(body, "Hello, WASI!");
++        };
++        tokio::time::timeout(Duration::from_secs(30), async {
++            tokio::join!(request(), request());
++            cancel.cancel();
++            assert_eq!(server.await.unwrap().unwrap(), 0);
++        })
++        .await
++        .unwrap();
++    }
++
++    #[tokio::test]
 +    #[ignore = "set WASIP3_TEST_COMPONENT to the compiled container/wasip3/probe.rs"]
 +    async fn runs_p3_component_and_preserves_exit_status() {
 +        let path = std::env::var("WASIP3_TEST_COMPONENT").expect("WASIP3_TEST_COMPONENT");
@@ -2762,15 +3562,14 @@ index 0c48e94..6115d84 100644
 +    }
 +}
 diff --git a/crates/containerd-shim-wasmtime/src/lib.rs b/crates/containerd-shim-wasmtime/src/lib.rs
-index 52292dc..b2de469 100644
+index 52292dc..49da976 100644
 --- a/crates/containerd-shim-wasmtime/src/lib.rs
 +++ b/crates/containerd-shim-wasmtime/src/lib.rs
-@@ -1,9 +1,4 @@
--mod http_proxy;
+@@ -2,8 +2,3 @@ mod http_proxy;
  pub mod instance;
  
  pub use instance::WasmtimeShim;
- 
+-
 -#[cfg(unix)]
 -#[cfg(test)]
 -#[path = "tests.rs"]

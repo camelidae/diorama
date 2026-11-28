@@ -7,12 +7,11 @@ echo '1169cd27635c831c20727046b608d7f9c1590b7272c2a4c7ef4f9d73e1abe308  /tmp/run
 tar -xzf /tmp/runwasi.tar.gz --strip-components=1 -C /src
 cd /src
 patch -p1 < /build/runwasi.patch
-# Keep the development-image build small; this stage is cached across app edits.
+# This binary compiles components during pod startup. Optimize the host compiler too.
 export RUSTUP_TOOLCHAIN=1.97.1 CARGO_BUILD_JOBS=4
-export CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_DEV_INCREMENTAL=false
-cargo build --locked -p containerd-shim-wasmtime --bin containerd-shim-wasmtime-v1
+cargo build --release --locked -p containerd-shim-wasmtime --bin containerd-shim-wasmtime-v1
 mkdir -p /out
-cp target/debug/containerd-shim-wasmtime-v1 /out/
+cp target/release/containerd-shim-wasmtime-v1 /out/
 strip /out/containerd-shim-wasmtime-v1
 
 # Fail packaging if a toolchain change introduces shared-library dependencies.

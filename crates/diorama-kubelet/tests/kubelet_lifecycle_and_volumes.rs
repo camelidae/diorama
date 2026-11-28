@@ -40,7 +40,7 @@ fn setup_test_environment(
     (apiserver_service, kubelet_options, engine, pki_dir)
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn test_pod_lifecycle_probes_and_logs_exec_managed_runtime() {
     let temp = TempDir::new().unwrap();
     let (apiserver, kubelet_options, _engine, _pki_dir) = setup_test_environment(&temp);
@@ -195,6 +195,19 @@ async fn test_pod_lifecycle_probes_and_logs_exec_managed_runtime() {
         },
     );
 
+    // A pod-watch wakeup before the next probe must reuse its prior result.
+    kubelet
+        .reconciler()
+        .reconcile_namespace("default")
+        .await
+        .unwrap();
+    let cached = client
+        .get_pod("default", "lifecycle-managed-pod")
+        .await
+        .unwrap();
+    assert_eq!(cached["status"]["containerStatuses"][0]["ready"], true);
+
+    tokio::time::advance(std::time::Duration::from_secs(10)).await;
     kubelet
         .reconciler()
         .reconcile_namespace("default")
@@ -224,6 +237,7 @@ async fn test_pod_lifecycle_probes_and_logs_exec_managed_runtime() {
             stderr: String::new(),
         },
     );
+    tokio::time::advance(std::time::Duration::from_secs(10)).await;
     kubelet
         .reconciler()
         .reconcile_namespace("default")
@@ -254,6 +268,7 @@ async fn test_pod_lifecycle_probes_and_logs_exec_managed_runtime() {
         },
     );
 
+    tokio::time::advance(std::time::Duration::from_secs(10)).await;
     kubelet
         .reconciler()
         .reconcile_namespace("default")
@@ -281,6 +296,7 @@ async fn test_pod_lifecycle_probes_and_logs_exec_managed_runtime() {
             stderr: String::new(),
         },
     );
+    tokio::time::advance(std::time::Duration::from_secs(10)).await;
     kubelet
         .reconciler()
         .reconcile_namespace("default")
@@ -297,7 +313,7 @@ async fn test_pod_lifecycle_probes_and_logs_exec_managed_runtime() {
     assert_eq!(pod_stable["status"]["containerStatuses"][0]["ready"], true);
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn test_pod_lifecycle_probes_and_logs_exec_external_runtime() {
     let temp = TempDir::new().unwrap();
     let (apiserver, kubelet_options, _engine, _pki_dir) = setup_test_environment(&temp);
@@ -406,6 +422,7 @@ async fn test_pod_lifecycle_probes_and_logs_exec_external_runtime() {
         },
     );
 
+    tokio::time::advance(std::time::Duration::from_secs(10)).await;
     kubelet
         .reconciler()
         .reconcile_namespace("default")
@@ -1193,7 +1210,7 @@ async fn test_init_container_failure_with_restart_policy_never() {
     assert_eq!(init_statuses[0]["state"]["terminated"]["exitCode"], 1);
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn test_http_and_tcp_probes_readiness_and_liveness() {
     let temp = TempDir::new().unwrap();
     let (apiserver, kubelet_options, _engine, _pki_dir) = setup_test_environment(&temp);
@@ -1284,6 +1301,7 @@ async fn test_http_and_tcp_probes_readiness_and_liveness() {
         },
     );
 
+    tokio::time::advance(std::time::Duration::from_secs(10)).await;
     kubelet
         .reconciler()
         .reconcile_namespace("default")
@@ -1306,6 +1324,7 @@ async fn test_http_and_tcp_probes_readiness_and_liveness() {
         },
     );
 
+    tokio::time::advance(std::time::Duration::from_secs(10)).await;
     kubelet
         .reconciler()
         .reconcile_namespace("default")
@@ -1329,18 +1348,21 @@ async fn test_http_and_tcp_probes_readiness_and_liveness() {
     );
 
     // 1st failure
+    tokio::time::advance(std::time::Duration::from_secs(10)).await;
     kubelet
         .reconciler()
         .reconcile_namespace("default")
         .await
         .unwrap();
     // 2nd failure
+    tokio::time::advance(std::time::Duration::from_secs(10)).await;
     kubelet
         .reconciler()
         .reconcile_namespace("default")
         .await
         .unwrap();
     // 3rd failure (trips threshold 3 -> restart)
+    tokio::time::advance(std::time::Duration::from_secs(10)).await;
     kubelet
         .reconciler()
         .reconcile_namespace("default")
