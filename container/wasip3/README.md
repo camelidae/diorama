@@ -72,7 +72,7 @@ its API server, build a real P3 component and import a `wasip3/wasm32` OCI image
 rustup target add --toolchain nightly-2026-10-12 wasm32-wasip3
 rustc +nightly-2026-10-12 --edition=2024 --target wasm32-wasip3 -O \
   container/wasip3/probe.rs -o container/wasip3/probe.wasm
-python3 container/wasip3/image.py container/wasip3/probe.wasm container/wasip3/probe.tar
+cargo run --locked --manifest-path container/wasip3/fixtures/Cargo.toml -- image container/wasip3/probe.wasm container/wasip3/probe.tar
 podman cp container/wasip3/probe.tar diorama:/tmp/probe.tar
 podman exec diorama ctr --address /var/lib/diorama/containerd/state/containerd.sock \
   --namespace k8s.io images import --all-platforms --no-unpack /tmp/probe.tar
@@ -118,18 +118,18 @@ cargo run --release -- --bind 127.0.0.1:5000 --data /tmp/oci-reg
 ```
 
 For a disposable HTTP registry, run the in-tree server (same binary CI uses in place
-of `registry:2`) and publish fixtures with `registry.py`:
+of `registry:2`) and publish fixtures with the Rust fixture CLI:
 
 ```sh
 cargo run --release --manifest-path container/wasip3/oci-registry/Cargo.toml \
   -- --bind 127.0.0.1:15000 --data /tmp/oci-reg
-python3 container/wasip3/registry.py probe.tar native.tar http://127.0.0.1:15000
+cargo run --locked --manifest-path container/wasip3/fixtures/Cargo.toml -- registry probe.tar native.tar http://127.0.0.1:15000
 ```
 
 Configure that registry in containerd's `registry/HOST:PORT/hosts.toml`, then run:
 
 ```sh
-python3 container/wasip3/smoke.py HOST:PORT/p3-probe
+cargo run --locked --manifest-path container/wasip3/fixtures/Cargo.toml -- smoke HOST:PORT/p3-probe
 ```
 
 This tests single and indexed WASI tags with `Always`, then alternates WASI,
@@ -183,7 +183,7 @@ tests.
 | P3 probe stdout + exit 7 | verified (live CRI + k8s) | verified under `qemu-x86_64-static` in a Debian arm64 test container (not bare-metal amd64) |
 | P1 core module rejection (`oci-wasip3`) | verified | verified (same qemu setup) |
 | `containerd-shim-wasmtime-v1` P1/P2 unit tests | covered in patched Runwasi sources | same sources; not re-run on macOS (shim depends on Linux-only crates) |
-| Full Diorama dev image + `smoke.py` | verified earlier | not re-run locally (Podman storage full pulling `linux/amd64` build images) |
+| Full Diorama dev image + registry smoke suite | verified earlier | not re-run locally (Podman storage full pulling `linux/amd64` build images) |
 
 Offline release installer layout and checksum verification use fixtures; a full
 `diorama-release-bundle` install against downloaded production bytes is still

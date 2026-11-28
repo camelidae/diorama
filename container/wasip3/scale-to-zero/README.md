@@ -79,7 +79,7 @@ The suite creates a disposable Diorama node and private credentials, installs th
 ```sh
 rustup target add wasm32-wasip3
 cargo build --locked --release --target wasm32-wasip3 --target-dir target --manifest-path tests/guest/Cargo.toml
-ENGINE=podman tests/e2e.py "$node_image" "$activation_binary" target/wasm32-wasip3/release/activation_test_guest.wasm
+ENGINE=podman cargo run --locked --manifest-path ../fixtures/Cargo.toml -- e2e "$node_image" "$activation_binary" target/wasm32-wasip3/release/activation_test_guest.wasm
 ```
 
 The suite checks private-route authentication at zero, shared startup for concurrent requests, a 35-second streaming response, a request during shutdown, failed-start recovery and cleanup. It also restarts the controller while the guest is warm and checks that it can resume serving the same pod and scale it to zero without further traffic. CI runs the same tests against the candidate Linux node and shim.
