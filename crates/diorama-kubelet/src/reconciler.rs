@@ -5855,11 +5855,20 @@ impl PodReconciler {
             .unwrap_or(10);
         let key = format!("{container_id}:{probe_kind}");
 
+        let probe_start = tokio::time::Instant::now();
         if started_at_secs > 0 && now < started_at_secs + initial_delay_secs {
+            let mut trackers = self
+                .probe_trackers
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let tracker = trackers.entry(key).or_insert_with(|| ProbeTracker {
+                passing: probe_kind == "liveness",
+                ..ProbeTracker::default()
+            });
+            let remaining = Duration::from_secs(started_at_secs + initial_delay_secs - now);
+            tracker.next_run = probe_start.checked_add(remaining);
             return Ok(probe_kind == "liveness");
         }
-
-        let probe_start = tokio::time::Instant::now();
         {
             let trackers = self
                 .probe_trackers
@@ -9462,6 +9471,26 @@ mod tests {
             tokio::time::advance(std::time::Duration::from_secs(1)).await;
             assert_eq!(probe().await.unwrap().1, expected_ready);
         }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn initial_delay_schedules_next_readiness_probe_wakeup() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (_, reconciler, _runtime) = setup_reconciler_test(&temp, "node-1");
+        let container = json!({"name": "http", "readinessProbe": {
+            "exec": {"command": ["check"]}, "initialDelaySeconds": 5, "periodSeconds": 10
+        }});
+        let pass_start = tokio::time::Instant::now();
+        let now = now_unix();
+        let (_, ready) = reconciler
+            .evaluate_container_probes(Some("hello"), "guest", &container, now, None)
+            .await
+            .unwrap();
+        assert!(!ready);
+        let next = reconciler
+            .next_readiness_probe(pass_start)
+            .expect("initialDelaySeconds must arm next_readiness_probe");
+        assert!(next <= pass_start + Duration::from_secs(6));
     }
 
     #[tokio::test]

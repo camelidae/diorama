@@ -2836,7 +2836,18 @@ async fn subresource_dispatch(
                             apply_body_patch(&mut scale, content_type, body)?;
                             scale
                         };
-                        Ok(scale_replicas(&scale).and_then(|n| u32::try_from(n).ok()))
+                        let replicas = scale_replicas(&scale)
+                            .and_then(|n| i32::try_from(n).ok())
+                            .filter(|n| *n >= 0);
+                        let resource_version = (method == Method::PUT)
+                            .then(|| {
+                                scale
+                                    .pointer("/metadata/resourceVersion")
+                                    .and_then(Value::as_str)
+                                    .map(str::to_owned)
+                            })
+                            .flatten();
+                        Ok((replicas, resource_version))
                     },
                 )
                 .await?;
@@ -3656,6 +3667,64 @@ mod tests {
             doc["spec"]["template"]["spec"]["containers"][0]["image"],
             "fixture"
         );
+    }
+
+    #[tokio::test]
+    async fn scale_validates_int32_replicas_and_enforces_put_resource_version() {
+        let root = tempfile::tempdir().unwrap();
+        let service = dispatch_test_service(&root).await;
+        let admin = service.admin_client();
+        let ns = "apps".to_owned();
+        admin.create_namespace(&ns).await.unwrap();
+        let deployment = json!({
+            "metadata": {"name":"hello"},
+            "spec": {"replicas":1, "selector":{"matchLabels":{"app":"hello"}}, "template":{
+                "metadata":{"labels":{"app":"hello"}},
+                "spec":{"containers":[{"name":"app","image":"fixture"}]}
+            }}
+        });
+        admin.create_deployment(&ns, deployment).await.unwrap();
+        let scale = ResourcePath {
+            name: Some("hello".into()),
+            group: "apps".into(),
+            version: "v1".into(),
+            namespace: Some(ns),
+            resource: "deployments".into(),
+            subresource: Some("scale".into()),
+            ..Default::default()
+        };
+        for bad in [
+            br#"{"spec":{"replicas":-1}}"#.as_slice(),
+            br#"{"spec":{"replicas":2147483648}}"#.as_slice(),
+        ] {
+            assert!(matches!(
+                dispatch(
+                    &service,
+                    &admin,
+                    &Method::PATCH,
+                    &scale,
+                    Some("application/merge-patch+json"),
+                    None,
+                    bad,
+                )
+                .await,
+                Err(ApiserverError::BadRequest { .. })
+            ));
+        }
+        let stale_put = br#"{"metadata":{"resourceVersion":"1"},"spec":{"replicas":2}}"#;
+        assert!(matches!(
+            dispatch(
+                &service,
+                &admin,
+                &Method::PUT,
+                &scale,
+                Some("application/json"),
+                None,
+                stale_put,
+            )
+            .await,
+            Err(ApiserverError::Conflict { .. })
+        ));
     }
 
     #[tokio::test]

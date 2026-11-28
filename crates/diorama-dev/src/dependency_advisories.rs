@@ -20,7 +20,9 @@ fn check_versions(name: &str, advisory: &str, safe_ranges: &[&str]) -> crate::Re
         .iter()
         .map(|range| VersionReq::parse(range))
         .collect::<Result<Vec<_>, _>>()?;
+    let mut matched = 0usize;
     for package in lock.package.iter().filter(|package| package.name == name) {
+        matched += 1;
         let version = Version::parse(&package.version)?;
         assert!(
             ranges.iter().any(|range| range.matches(&version)),
@@ -28,6 +30,7 @@ fn check_versions(name: &str, advisory: &str, safe_ranges: &[&str]) -> crate::Re
             safe_ranges.join(" or ")
         );
     }
+    assert!(matched > 0, "expected {name} to appear in Cargo.lock");
     Ok(())
 }
 

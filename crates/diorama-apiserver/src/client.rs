@@ -4746,7 +4746,7 @@ impl KubernetesApiClient {
         name: &str,
         verb: &str,
         dry_run: bool,
-        replicas: impl FnOnce(&Value) -> Result<Option<u32>, ApiserverError>,
+        update: impl FnOnce(&Value) -> Result<(Option<i32>, Option<String>), ApiserverError>,
     ) -> Result<Value, ApiserverError> {
         let kind = match (group, plural) {
             ("apps", "deployments") => "Deployment",
@@ -4771,11 +4771,18 @@ impl KubernetesApiClient {
         if verb == "get" {
             return Ok(doc);
         }
-        let Some(count) = replicas(&doc)? else {
+        let (replicas, resource_version) = update(&doc)?;
+        let Some(count) = replicas.filter(|count| *count >= 0) else {
             return Err(ApiserverError::BadRequest {
-                message: "scale requires a nonnegative spec.replicas".into(),
+                message: "scale requires a nonnegative int32 spec.replicas".into(),
             });
         };
+        if let Some(rv) = resource_version.filter(|rv| !rv.is_empty()) {
+            if !doc["metadata"].is_object() {
+                doc["metadata"] = json!({});
+            }
+            doc["metadata"]["resourceVersion"] = json!(rv);
+        }
         if !doc["spec"].is_object() {
             doc["spec"] = json!({});
         }

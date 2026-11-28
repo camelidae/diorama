@@ -15,6 +15,8 @@ const POLL: Duration = Duration::from_millis(150);
 
 struct Api {
     client: Client,
+    base_url: String,
+    token_path: std::path::PathBuf,
     namespace: String,
 }
 
@@ -41,26 +43,34 @@ impl Api {
         let namespace = std::fs::read_to_string(format!("{IDENTITY}/namespace"))?
             .trim()
             .to_owned();
-        Ok(Self { client, namespace })
+        Ok(Self {
+            client,
+            base_url: "https://kubernetes.default.svc".to_owned(),
+            token_path: format!("{IDENTITY}/token").into(),
+            namespace,
+        })
     }
 
     /// Address the scale subresource in the controller's namespace.
     fn scale_url(&self, deployment: &str) -> String {
         format!(
-            "https://kubernetes.default.svc/apis/apps/v1/namespaces/{}/deployments/{deployment}/scale",
-            self.namespace
+            "{}/apis/apps/v1/namespaces/{}/deployments/{deployment}/scale",
+            self.base_url, self.namespace
         )
     }
 
     /// Reload the projected token for each request so rotation takes effect.
-    async fn send_authenticated(request: reqwest::RequestBuilder) -> Result<reqwest::Response> {
-        let token = std::fs::read_to_string(format!("{IDENTITY}/token"))?;
+    async fn send_authenticated(
+        &self,
+        request: reqwest::RequestBuilder,
+    ) -> Result<reqwest::Response> {
+        let token = tokio::fs::read_to_string(&self.token_path).await?;
         Ok(request.bearer_auth(token.trim()).send().await?)
     }
 
     async fn get_scale(&self, deployment: &str) -> Result<Option<Scale>> {
         let request = self.client.get(self.scale_url(deployment));
-        let response = Self::send_authenticated(request).await?;
+        let response = self.send_authenticated(request).await?;
         if response.status() == reqwest::StatusCode::NOT_FOUND {
             return Ok(None);
         }
@@ -73,9 +83,7 @@ impl Api {
             .patch(self.scale_url(deployment))
             .json(&serde_json::json!({"spec":{"replicas":desired}}))
             .header("content-type", "application/merge-patch+json");
-        Self::send_authenticated(request)
-            .await?
-            .error_for_status()?;
+        self.send_authenticated(request).await?.error_for_status()?;
         Ok(())
     }
 }
@@ -234,6 +242,12 @@ impl Controller {
         state.ready = false;
         let name = &target.route.deployment;
         if let Some(scale) = self.api.get_scale(name).await? {
+            if scale.spec.replicas > 1 {
+                // Another scaler owns this Deployment; release any held startup slot.
+                state.starting.take();
+                state.reconcile_idle = false;
+                return Ok(());
+            }
             if scale.spec.replicas == 1 {
                 self.api.set_replicas(name, 0).await?;
                 eprintln!("scale down {name}");
@@ -272,7 +286,14 @@ impl Controller {
         std::fs::set_permissions(SOCKET, std::fs::Permissions::from_mode(0o660))?;
         let limit = Arc::new(Semaphore::new(32));
         loop {
-            let (socket, _) = listener.accept().await?;
+            let (socket, _) = match listener.accept().await {
+                Ok(accepted) => accepted,
+                Err(e) => {
+                    eprintln!("controller accept error: {e}");
+                    sleep(Duration::from_millis(100)).await;
+                    continue;
+                },
+            };
             let Ok(permit) = limit.clone().try_acquire_owned() else {
                 continue;
             };
@@ -315,4 +336,141 @@ pub(super) async fn run(routes: Vec<Route>) -> Result<()> {
     });
     tokio::spawn(controller.clone().reconcile_idle_targets());
     controller.serve().await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bytes::Bytes;
+    use http_body_util::Full;
+    use hyper::{Method, Response, server::conn::http1, service::service_fn};
+    use hyper_util::rt::TokioIo;
+    use std::convert::Infallible;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use tokio::net::TcpListener;
+
+    async fn serve_mock_scale_conn(
+        stream: TcpStream,
+        patches: Arc<AtomicUsize>,
+        spec_replicas: u32,
+        status_replicas: u32,
+    ) {
+        let svc = service_fn(move |req: hyper::Request<hyper::body::Incoming>| {
+            let patches = patches.clone();
+            async move {
+                if req.method() == Method::PATCH {
+                    patches.fetch_add(1, Ordering::SeqCst);
+                }
+                let body = format!(
+                    r#"{{"spec":{{"replicas":{spec_replicas}}},"status":{{"replicas":{status_replicas}}}}}"#
+                );
+                Ok::<_, Infallible>(Response::new(Full::new(Bytes::from(body))))
+            }
+        });
+        let _ = http1::Builder::new()
+            .serve_connection(TokioIo::new(stream), svc)
+            .await;
+    }
+
+    async fn mock_scale_api(
+        spec_replicas: u32,
+        status_replicas: u32,
+    ) -> (String, Arc<AtomicUsize>, tokio::task::JoinHandle<()>) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let patches = Arc::new(AtomicUsize::new(0));
+        let patches_srv = patches.clone();
+        let task = tokio::spawn(async move {
+            while let Ok((stream, _)) = listener.accept().await {
+                tokio::spawn(serve_mock_scale_conn(
+                    stream,
+                    patches_srv.clone(),
+                    spec_replicas,
+                    status_replicas,
+                ));
+            }
+        });
+        (format!("http://{addr}"), patches, task)
+    }
+
+    fn test_controller(base_url: String, token_path: std::path::PathBuf) -> Controller {
+        Controller {
+            api: Api {
+                client: Client::builder().no_proxy().build().unwrap(),
+                base_url,
+                token_path,
+                namespace: "http-activation".to_owned(),
+            },
+            targets: vec![Target::new(Route {
+                path: "/hello".to_owned(),
+                deployment: "hello".to_owned(),
+                backend: "127.0.0.1:1".parse().unwrap(),
+                token_file: None,
+                public: true,
+            })],
+            last_start: Mutex::new(None),
+            startup_slot: Arc::new(Semaphore::new(1)),
+        }
+    }
+
+    #[tokio::test]
+    async fn reap_releases_startup_slot_when_deployment_scaled_above_one() {
+        let (base_url, patches, server) = mock_scale_api(2, 2).await;
+        let token_path =
+            std::env::temp_dir().join(format!("activation-tok-{}", std::process::id()));
+        tokio::fs::write(&token_path, "test-token").await.unwrap();
+        let controller = test_controller(base_url, token_path.clone());
+        let permit = controller
+            .startup_slot
+            .clone()
+            .acquire_owned()
+            .await
+            .unwrap();
+        {
+            let mut state = controller.targets[0].state.lock().await;
+            state.starting = Some(permit);
+            state.reconcile_idle = true;
+        }
+
+        controller.reap(&controller.targets[0]).await.unwrap();
+
+        let state = controller.targets[0].state.lock().await;
+        assert!(state.starting.is_none());
+        assert!(!state.reconcile_idle);
+        assert_eq!(patches.load(Ordering::SeqCst), 0);
+        assert!(
+            controller.startup_slot.try_acquire().is_ok(),
+            "global startup_slot must be released when another scaler owns the Deployment"
+        );
+        server.abort();
+        let _ = tokio::fs::remove_file(token_path).await;
+    }
+
+    #[tokio::test]
+    async fn reap_scales_down_from_one_and_retains_slot_while_draining() {
+        let (base_url, patches, server) = mock_scale_api(1, 1).await;
+        let token_path =
+            std::env::temp_dir().join(format!("activation-tok-drain-{}", std::process::id()));
+        tokio::fs::write(&token_path, "test-token").await.unwrap();
+        let controller = test_controller(base_url, token_path.clone());
+        let permit = controller
+            .startup_slot
+            .clone()
+            .acquire_owned()
+            .await
+            .unwrap();
+        {
+            let mut state = controller.targets[0].state.lock().await;
+            state.starting = Some(permit);
+            state.reconcile_idle = true;
+        }
+
+        controller.reap(&controller.targets[0]).await.unwrap();
+
+        let state = controller.targets[0].state.lock().await;
+        assert!(state.starting.is_some());
+        assert_eq!(patches.load(Ordering::SeqCst), 1);
+        server.abort();
+        let _ = tokio::fs::remove_file(token_path).await;
+    }
 }

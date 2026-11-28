@@ -1,5 +1,5 @@
 diff --git a/Cargo.lock b/Cargo.lock
-index f8bd287..32109d6 100644
+index f8bd287..9c75723 100644
 --- a/Cargo.lock
 +++ b/Cargo.lock
 @@ -13,11 +13,11 @@ dependencies = [
@@ -557,8 +557,12 @@ index f8bd287..32109d6 100644
  [[package]]
  name = "document-features"
  version = "0.2.10"
-@@ -1924,29 +1864,12 @@ dependencies = [
-  "windows-sys 0.59.0",
+@@ -1921,32 +1861,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "33d852cb9b869c2a9b3df2f71a3074817f01e1844f839a144f5fcef059a4eb5d"
+ dependencies = [
+  "libc",
+- "windows-sys 0.59.0",
++ "windows-sys 0.52.0",
  ]
  
 -[[package]]
@@ -592,10 +596,10 @@ index f8bd287..32109d6 100644
  [[package]]
  name = "form_urlencoded"
 -version = "1.2.1"
-+version = "1.2.2"
++version = "1.2.3"
  source = "registry+https://github.com/rust-lang/crates.io-index"
 -checksum = "e13624c2627564efccf4934284bdd98cbaa14e79b0b5a141218e507b3a823456"
-+checksum = "cb4cb245038516f5f85277875cdaa4f7d2c9a0fa0468de06ed190163b1581fcf"
++checksum = "afa489199eaffb1211795df1c6236ce1ad0d41a6fa45250add73e3b02420f06e"
  dependencies = [
   "percent-encoding",
  ]
@@ -948,7 +952,7 @@ index f8bd287..32109d6 100644
 +checksum = "57804b2c9b69967f1536a56f86297e367a33b19e98852ed624b84551cdbc0d90"
  dependencies = [
 - "rustix 0.38.42",
-+ "rustix 1.1.4",
++ "rustix 1.1.6",
  ]
  
  [[package]]
@@ -1007,6 +1011,15 @@ index f8bd287..32109d6 100644
  ]
  
  [[package]]
+@@ -3967,7 +3943,7 @@ dependencies = [
+  "libc",
+  "memchr",
+  "once_cell",
+- "rustix 1.1.4",
++ "rustix 1.1.6",
+  "rustversion",
+  "static_assertions",
+  "tempfile",
 @@ -3976,9 +3952,9 @@ dependencies = [
  
  [[package]]
@@ -1100,6 +1113,15 @@ index f8bd287..32109d6 100644
   "rustls-pki-types",
   "slab",
   "thiserror 2.0.18",
+@@ -4548,7 +4533,7 @@ dependencies = [
+  "once_cell",
+  "socket2 0.5.7",
+  "tracing",
+- "windows-sys 0.59.0",
++ "windows-sys 0.52.0",
+ ]
+ 
+ [[package]]
 @@ -4726,9 +4711,9 @@ dependencies = [
  
  [[package]]
@@ -1189,12 +1211,37 @@ index f8bd287..32109d6 100644
   "tokio-util",
   "tower 0.5.3",
   "tower-http",
-@@ -5066,7 +5051,7 @@ dependencies = [
+@@ -5053,20 +5038,20 @@ dependencies = [
+  "errno",
+  "libc",
+  "linux-raw-sys 0.4.14",
+- "windows-sys 0.59.0",
++ "windows-sys 0.52.0",
+ ]
+ 
+ [[package]]
+ name = "rustix"
+-version = "1.1.4"
++version = "1.1.6"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "b6fe4565b9518b83ef4f91bb47ce29620ca828bd32cb7e408f0062e9930ba190"
++checksum = "e5e76742e5294153d4dde1207dbec5bdd81eef6fabdc0d2118babadabfd858aa"
+ dependencies = [
+  "bitflags 2.11.1",
   "errno",
   "libc",
   "linux-raw-sys 0.12.1",
 - "windows-sys 0.61.2",
-+ "windows-sys 0.59.0",
++ "windows-sys 0.52.0",
+ ]
+ 
+ [[package]]
+@@ -5076,7 +5061,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "2fc84bf7e9aa16c4f2c758f27412dc9841341e16aa682d9c7ac308fe3ee12056"
+ dependencies = [
+  "once_cell",
+- "rustix 1.1.4",
++ "rustix 1.1.6",
  ]
  
  [[package]]
@@ -1203,7 +1250,8 @@ index f8bd287..32109d6 100644
  [[package]]
  name = "rustls"
 -version = "0.22.4"
--source = "registry+https://github.com/rust-lang/crates.io-index"
++version = "0.23.46"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
 -checksum = "bf4ef73721ac7bcd79b2b315da7779d8fc09718c6b3d2d1b2d94850eb8c18432"
 -dependencies = [
 - "log",
@@ -1217,8 +1265,7 @@ index f8bd287..32109d6 100644
 -[[package]]
 -name = "rustls"
 -version = "0.23.31"
-+version = "0.23.46"
- source = "registry+https://github.com/rust-lang/crates.io-index"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
 -checksum = "c0ebcbd2f03de0fc1122ad9bb24b127a5a6cd51d72604a3f3c50ac459762b6cc"
 +checksum = "48e13bd8c0e9365c43cfa5c9e8f9ad49d3c8444926c9aac819e0e4dc503c8fdf"
  dependencies = [
@@ -1246,7 +1293,7 @@ index f8bd287..32109d6 100644
   "security-framework-sys",
   "webpki-root-certs",
 - "windows-sys 0.61.2",
-+ "windows-sys 0.59.0",
++ "windows-sys 0.52.0",
  ]
  
  [[package]]
@@ -1359,24 +1406,26 @@ index f8bd287..32109d6 100644
  [[package]]
  name = "tar"
  version = "0.4.46"
-@@ -5916,7 +5884,7 @@ dependencies = [
+@@ -5915,8 +5883,8 @@ dependencies = [
+  "fastrand",
   "getrandom 0.4.2",
   "once_cell",
-  "rustix 1.1.4",
+- "rustix 1.1.4",
 - "windows-sys 0.61.2",
-+ "windows-sys 0.59.0",
++ "rustix 1.1.6",
++ "windows-sys 0.52.0",
  ]
  
  [[package]]
-@@ -5935,7 +5903,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
+@@ -5934,7 +5902,7 @@ version = "0.4.4"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
  checksum = "230a1b821ccbd75b185820a1f1ff7b14d21da1e442e22c0863ea5f08771a8874"
  dependencies = [
-  "rustix 1.1.4",
-- "windows-sys 0.61.2",
-+ "windows-sys 0.59.0",
+- "rustix 1.1.4",
++ "rustix 1.1.6",
+  "windows-sys 0.61.2",
  ]
  
- [[package]]
 @@ -6028,6 +5996,16 @@ dependencies = [
   "time-core",
  ]
@@ -1519,10 +1568,10 @@ index f8bd287..32109d6 100644
  [[package]]
  name = "url"
 -version = "2.5.2"
-+version = "2.5.8"
++version = "2.5.9"
  source = "registry+https://github.com/rust-lang/crates.io-index"
 -checksum = "22784dbdf76fdde8af1aeda5622b546b422b6fc585325248a2bf9f5e41e94d6c"
-+checksum = "ff67a8a4397373c3ef660812acab3268222035010ab8680ec4215f38ba3d0eed"
++checksum = "f00cd2407bb42c0ef17be88d4cf020f5cceffd121665bac9b8b9493a369b3b1a"
  dependencies = [
   "form_urlencoded",
   "idna",
@@ -1735,7 +1784,7 @@ index f8bd287..32109d6 100644
  dependencies = [
   "bitflags 2.11.1",
   "indexmap 2.14.0",
-@@ -7608,39 +7612,37 @@ dependencies = [
+@@ -7608,84 +7612,84 @@ dependencies = [
  
  [[package]]
  name = "wasmprinter"
@@ -1786,7 +1835,12 @@ index f8bd287..32109d6 100644
   "once_cell",
   "postcard",
   "pulley-interpreter",
-@@ -7652,40 +7654,42 @@ dependencies = [
+  "rayon",
+- "rustix 1.1.4",
++ "rustix 1.1.6",
+  "semver",
+  "serde",
+  "serde_derive",
   "serde_json",
   "smallvec",
   "target-lexicon",
@@ -1842,7 +1896,7 @@ index f8bd287..32109d6 100644
   "postcard",
   "rustc-demangle",
   "semver",
-@@ -7693,28 +7697,19 @@ dependencies = [
+@@ -7693,61 +7697,53 @@ dependencies = [
   "serde_derive",
   "smallvec",
   "target-lexicon",
@@ -1876,7 +1930,9 @@ index f8bd287..32109d6 100644
   "base64 0.22.1",
   "directories-next",
   "log",
-@@ -7723,31 +7718,32 @@ dependencies = [
+  "postcard",
+- "rustix 1.1.4",
++ "rustix 1.1.6",
   "serde",
   "serde_derive",
   "sha2 0.10.8",
@@ -1982,8 +2038,9 @@ index f8bd287..32109d6 100644
   "cc",
 - "cfg-if 1.0.4",
   "libc",
-  "rustix 1.1.4",
+- "rustix 1.1.4",
 - "wasmtime-internal-asm-macros",
++ "rustix 1.1.6",
 + "wasmtime-environ",
   "wasmtime-internal-versioned-export-macros",
 - "windows-sys 0.60.2",
@@ -2000,8 +2057,9 @@ index f8bd287..32109d6 100644
  dependencies = [
   "cc",
 - "object 0.37.3",
+- "rustix 1.1.4",
 + "object 0.40.0",
-  "rustix 1.1.4",
++ "rustix 1.1.6",
   "wasmtime-internal-versioned-export-macros",
  ]
  
@@ -2123,9 +2181,10 @@ index f8bd287..32109d6 100644
   "futures",
 - "io-extras",
 - "io-lifetimes",
-+ "rand 0.10.1",
-  "rustix 1.1.4",
+- "rustix 1.1.4",
 - "system-interface",
++ "rand 0.10.1",
++ "rustix 1.1.6",
 + "rustix-linux-procfs",
   "thiserror 2.0.18",
   "tokio",
@@ -2157,7 +2216,7 @@ index f8bd287..32109d6 100644
   "hyper 1.9.0",
 - "rustls 0.22.4",
 + "pin-project-lite",
-+ "rustix 1.1.4",
++ "rustix 1.1.6",
 + "rustls 0.23.46",
   "tokio",
 - "tokio-rustls 0.25.0",
@@ -2190,8 +2249,7 @@ index f8bd287..32109d6 100644
  [[package]]
  name = "wast"
 -version = "35.0.2"
-+version = "263.0.0"
- source = "registry+https://github.com/rust-lang/crates.io-index"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
 -checksum = "2ef140f1b49946586078353a453a1d28ba90adfc54dde75710bc1931de204d68"
 -dependencies = [
 - "leb128",
@@ -2200,7 +2258,8 @@ index f8bd287..32109d6 100644
 -[[package]]
 -name = "wast"
 -version = "249.0.0"
--source = "registry+https://github.com/rust-lang/crates.io-index"
++version = "263.0.0"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
 -checksum = "2474a321bf9ae2808e9fa23ac4ec2b27300e70985e30bcb5a38d43b76bfc901a"
 +checksum = "69d90bcf581b501aa1c358bc5dc0faa979cd375796908860ebcb6d1d70b907c7"
  dependencies = [
@@ -2241,6 +2300,15 @@ index f8bd287..32109d6 100644
  [[package]]
  name = "weezl"
  version = "0.1.8"
+@@ -8091,7 +8056,7 @@ checksum = "24d643ce3fd3e5b54854602a080f34fb10ab75e0b813ee32d00ca2b44fa74762"
+ dependencies = [
+  "either",
+  "env_home",
+- "rustix 1.1.4",
++ "rustix 1.1.6",
+  "winsafe",
+ ]
+ 
 @@ -8104,47 +8069,6 @@ dependencies = [
   "libc",
  ]
@@ -2289,6 +2357,15 @@ index f8bd287..32109d6 100644
  [[package]]
  name = "winapi"
  version = "0.3.9"
+@@ -8167,7 +8091,7 @@ version = "0.1.9"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "cf221c93e13a30d793f7645a0e7762c55d169dbb0a49671918a2319d289b10bb"
+ dependencies = [
+- "windows-sys 0.59.0",
++ "windows-sys 0.48.0",
+ ]
+ 
+ [[package]]
 @@ -8176,26 +8100,6 @@ version = "0.4.0"
  source = "registry+https://github.com/rust-lang/crates.io-index"
  checksum = "712e227841d057c1ee1cd2fb22fa7e5a5461ae8e48fa2ca79ec42cfc1931183f"
@@ -2708,20 +2785,22 @@ index 8d031bd..782a062 100644
  [[bin]]
  name = "containerd-shim-wasmtime-v1"
 diff --git a/crates/containerd-shim-wasmtime/src/http_proxy.rs b/crates/containerd-shim-wasmtime/src/http_proxy.rs
-index 54a3356..0a59dc4 100644
+index 54a3356..2e09cb8 100644
 --- a/crates/containerd-shim-wasmtime/src/http_proxy.rs
 +++ b/crates/containerd-shim-wasmtime/src/http_proxy.rs
-@@ -1,240 +1,131 @@
+@@ -1,36 +1,74 @@
 -// Heavily inspired by wasmtime serve command:
 -// https://github.com/bytecodealliance/wasmtime/blob/main/src/commands/serve.rs
 -
 -use std::collections::HashMap;
 -use std::net::{IpAddr, SocketAddr};
-+use std::future::{pending, poll_fn};
++use std::future::{Future, pending, poll_fn};
 +use std::net::SocketAddr;
++use std::pin::Pin;
  use std::sync::Arc;
 -use std::sync::atomic::{AtomicU64, Ordering};
 -use std::time::Duration;
++use std::time::{Duration, Instant};
  
 -use anyhow::{Result, bail};
 -use containerd_shim_wasm::sandbox::context::RuntimeContext;
@@ -2729,15 +2808,16 @@ index 54a3356..0a59dc4 100644
 +use futures::channel::oneshot;
 +use http_body_util::{BodyExt, Empty};
 +use hyper::body::Incoming;
++use hyper::rt::{Sleep, Timer};
  use hyper::server::conn::http1;
 -use tokio::net::{TcpListener, TcpStream};
 +use hyper::service::service_fn;
 +use hyper::{Request, Response, StatusCode};
 +use tokio::net::TcpListener;
 +use tokio::sync::Semaphore;
-+use tokio::task::JoinSet;
++use tokio::task::{AbortHandle, JoinSet};
  use tokio_util::sync::CancellationToken;
--use tokio_util::task::TaskTracker;
+ use tokio_util::task::TaskTracker;
 -use wasmtime::Store;
 -use wasmtime::component::ResourceTable;
 -use wasmtime_wasi_http::bindings::ProxyPre;
@@ -2747,28 +2827,68 @@ index 54a3356..0a59dc4 100644
 +use wasmtime_wasi_http::handler::{Prepared, Proxy};
  use wasmtime_wasi_http::io::TokioIo;
 -use wasmtime_wasi_http::{WasiHttpCtx, WasiHttpView};
--
--use crate::instance::{WasiPreview2Ctx, envs_from_ctx};
--
--const DEFAULT_ADDR: SocketAddr =
--    SocketAddr::new(IpAddr::V4(std::net::Ipv4Addr::new(0, 0, 0, 0)), 8080);
--
--const DEFAULT_BACKLOG: u32 = 100;
 +use wasmtime_wasi_http::p3::bindings::ServicePre;
 +use wasmtime_wasi_http::{WasiBody, WasiHttpView};
- 
--type Request = hyper::Request<hyper::body::Incoming>;
++
 +use crate::instance::WasiPreview3Ctx;
  
+-use crate::instance::{WasiPreview2Ctx, envs_from_ctx};
++const HEADER_READ_TIMEOUT: Duration = Duration::from_secs(5);
++const SHUTDOWN_DRAIN_TIMEOUT: Duration = Duration::from_secs(5);
+ 
+-const DEFAULT_ADDR: SocketAddr =
+-    SocketAddr::new(IpAddr::V4(std::net::Ipv4Addr::new(0, 0, 0, 0)), 8080);
++#[derive(Clone, Debug)]
++struct TokioTimer;
+ 
+-const DEFAULT_BACKLOG: u32 = 100;
++struct TokioSleep(Pin<Box<tokio::time::Sleep>>);
+ 
+-type Request = hyper::Request<hyper::body::Incoming>;
++impl Future for TokioSleep {
++    type Output = ();
+ 
 -fn is_connection_error(e: &std::io::Error) -> bool {
--    matches!(
--        e.kind(),
--        std::io::ErrorKind::ConnectionRefused
--            | std::io::ErrorKind::ConnectionAborted
--            | std::io::ErrorKind::ConnectionReset
--    )
--}
--
++    fn poll(
++        mut self: Pin<&mut Self>,
++        cx: &mut std::task::Context<'_>,
++    ) -> std::task::Poll<Self::Output> {
++        self.0.as_mut().poll(cx)
++    }
++}
++
++impl Sleep for TokioSleep {}
++
++impl Timer for TokioTimer {
++    fn sleep(&self, duration: Duration) -> Pin<Box<dyn Sleep>> {
++        Box::pin(TokioSleep(Box::pin(tokio::time::sleep(duration))))
++    }
++
++    fn sleep_until(&self, deadline: Instant) -> Pin<Box<dyn Sleep>> {
++        Box::pin(TokioSleep(Box::pin(tokio::time::sleep_until(
++            tokio::time::Instant::from_std(deadline),
++        ))))
++    }
++}
++
++struct AbortOnDrop(Option<AbortHandle>);
++
++impl Drop for AbortOnDrop {
++    fn drop(&mut self) {
++        if let Some(handle) = self.0.take() {
++            handle.abort();
++        }
++    }
++}
++
++fn is_transient_connection_error(e: &std::io::Error) -> bool {
+     matches!(
+         e.kind(),
+         std::io::ErrorKind::ConnectionRefused
+@@ -39,202 +77,199 @@ fn is_connection_error(e: &std::io::Error) -> bool {
+     )
+ }
+ 
 -// [From axum](https://github.com/tokio-rs/axum/blob/280d16a61059f57230819a79b15aa12a263e8cca/axum/src/serve.rs#L425)
 -async fn tcp_accept(listener: &TcpListener) -> Option<TcpStream> {
 -    match listener.accept().await {
@@ -2797,6 +2917,8 @@ index 54a3356..0a59dc4 100644
 +    args: Vec<String>,
 +    env: Vec<(String, String)>,
 +    capacity: Arc<Semaphore>,
++    tasks: TaskTracker,
++    guest_cancel: CancellationToken,
  }
  
 -pub(crate) async fn serve_conn(
@@ -2846,7 +2968,6 @@ index 54a3356..0a59dc4 100644
 -                match conn {
 -                    Some(conn) => conn,
 -                    None => continue,
--                }
 +impl Host {
 +    async fn handle(self: Arc<Self>, request: Request<Incoming>) -> Result<Response<WasiBody>> {
 +        let permit = self.capacity.clone().acquire_owned().await?;
@@ -2855,9 +2976,10 @@ index 54a3356..0a59dc4 100644
 +        let proxy = Proxy::P3(self.service.instantiate_async(&mut store).await?);
 +        let request = request.map(|body| body.map_err(Into::into).boxed_unsync());
 +        let (sender, receiver) = oneshot::channel();
++        let guest_cancel = self.guest_cancel.clone();
 +        // Drive the store independently so Hyper can read a streaming response
 +        // while the component is still writing the body or trailers.
-+        tokio::spawn(async move {
++        let handle = self.tasks.spawn(async move {
 +            let _permit = permit;
 +            let result: wasmtime::Result<()> = async {
 +                let work = Prepared::new(
@@ -2867,13 +2989,14 @@ index 54a3356..0a59dc4 100644
 +                    WasiPreview3Ctx::http,
 +                    sender,
 +                )?;
-+                store
-+                    .run_concurrent(async |accessor| {
++                tokio::select! {
++                    run = store.run_concurrent(async |accessor| {
 +                        work.run(accessor, pending()).await?;
 +                        poll_fn(|cx| accessor.poll_no_interesting_tasks(cx)).await;
 +                        Ok::<_, wasmtime::Error>(())
-+                    })
-+                    .await??;
++                    }) => run??,
++                    _ = guest_cancel.cancelled() => {},
+                 }
 +                Ok(())
              }
 -            _ = cancel.cancelled() => {
@@ -2899,7 +3022,12 @@ index 54a3356..0a59dc4 100644
 +                log::error!("HTTP component failed: {e:#}");
              }
          });
-+        Ok(receiver.await??)
++        // If the client disconnects before response headers arrive, abort the
++        // guest task so it does not hold a capacity permit indefinitely.
++        let mut guard = AbortOnDrop(Some(handle.abort_handle()));
++        let response = receiver.await??;
++        guard.0 = None;
++        Ok(response)
      }
 -
 -    tracker.close();
@@ -2915,8 +3043,88 @@ index 54a3356..0a59dc4 100644
 +    args: &[String],
      env: Vec<(String, String)>,
 -    tracker: TaskTracker,
--}
--
++    service: ServicePre<WasiPreview3Ctx>,
++    cancel: &CancellationToken,
++) -> Result<()> {
++    let addr: SocketAddr = env
++        .iter()
++        .rev()
++        .find(|(name, _)| name == "WASMTIME_HTTP_PROXY_SOCKET_ADDR")
++        .map_or("0.0.0.0:8080", |(_, value)| value.as_str())
++        .parse()
++        .context("invalid WASMTIME_HTTP_PROXY_SOCKET_ADDR")?;
++    let listener = TcpListener::bind(addr)
++        .await
++        .with_context(|| format!("binding HTTP listener at {addr}"))?;
++    let guest_cancel = CancellationToken::new();
++    let host = Arc::new(Host {
++        service,
++        args: args.to_vec(),
++        env,
++        capacity: Arc::new(Semaphore::new(32)),
++        tasks: TaskTracker::new(),
++        guest_cancel: guest_cancel.clone(),
++    });
++    let mut connections = JoinSet::new();
++    loop {
++        tokio::select! {
++            _ = cancel.cancelled() => break,
++            Some(_) = connections.join_next(), if !connections.is_empty() => (),
++            accepted = listener.accept(), if connections.len() < 128 => {
++                let (socket, _) = match accepted {
++                    Ok(pair) => pair,
++                    Err(e) if is_transient_connection_error(&e) => continue,
++                    Err(e) => {
++                        log::error!("HTTP accept error: {e}");
++                        tokio::time::sleep(Duration::from_millis(100)).await;
++                        continue;
++                    }
++                };
++                let host = host.clone();
++                let cancel = cancel.clone();
++                connections.spawn(async move {
++                    let service = service_fn(move |request| {
++                        let host = host.clone();
++                        async move {
++                            let response = host.handle(request).await.unwrap_or_else(|e| {
++                                log::warn!("HTTP handler failed: {e:#}");
++                                let mut response = Response::new(Empty::new().map_err(|e| match e {}).boxed_unsync());
++                                *response.status_mut() = StatusCode::INTERNAL_SERVER_ERROR;
++                                response
++                            });
++                            Ok::<_, std::convert::Infallible>(response)
++                        }
++                    });
++                    let connection = http1::Builder::new()
++                        .timer(TokioTimer)
++                        .header_read_timeout(HEADER_READ_TIMEOUT)
++                        .serve_connection(TokioIo::new(socket), service);
++                    tokio::pin!(connection);
++                    let result = tokio::select! {
++                        result = &mut connection => result,
++                        _ = cancel.cancelled() => {
++                            connection.as_mut().graceful_shutdown();
++                            connection.await
++                        }
++                    };
++                    if let Err(e) = result {
++                        log::debug!("HTTP connection ended: {e}");
++                    }
++                });
++            }
++        }
++    }
++    let _ = tokio::time::timeout(SHUTDOWN_DRAIN_TIMEOUT, async {
++        while connections.join_next().await.is_some() {}
++    })
++    .await;
++    connections.abort_all();
++    guest_cancel.cancel();
++    host.tasks.close();
++    let _ = tokio::time::timeout(Duration::from_secs(2), host.tasks.wait()).await;
++    Ok(())
+ }
+ 
 -impl ProxyHandler {
 -    fn new(
 -        instance_pre: ProxyPre<WasiPreview2Ctx>,
@@ -2928,9 +3136,24 @@ index 54a3356..0a59dc4 100644
 -            env,
 -            tracker,
 -            next_id: AtomicU64::from(0),
--        }
--    }
--
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn transient_connection_errors_are_classified() {
++        for kind in [
++            std::io::ErrorKind::ConnectionRefused,
++            std::io::ErrorKind::ConnectionAborted,
++            std::io::ErrorKind::ConnectionReset,
++        ] {
++            assert!(is_transient_connection_error(&std::io::Error::from(kind)));
+         }
++        assert!(!is_transient_connection_error(&std::io::Error::from(
++            std::io::ErrorKind::PermissionDenied
++        )));
+     }
+ 
 -    fn wasi_store_for_request(&self, req_id: u64) -> Store<WasiPreview2Ctx> {
 -        let engine = self.instance_pre.engine();
 -        let mut builder = wasmtime_wasi::WasiCtxBuilder::new();
@@ -2945,8 +3168,20 @@ index 54a3356..0a59dc4 100644
 -        };
 -
 -        Store::new(engine, ctx)
--    }
--
++    #[tokio::test]
++    async fn abort_on_drop_cancels_unless_disarmed() {
++        let task = tokio::spawn(async { pending::<()>().await });
++        let guard = AbortOnDrop(Some(task.abort_handle()));
++        drop(guard);
++        assert!(task.await.unwrap_err().is_cancelled());
++
++        let task = tokio::spawn(async { 42u8 });
++        let mut guard = AbortOnDrop(Some(task.abort_handle()));
++        guard.0 = None;
++        drop(guard);
++        assert_eq!(task.await.unwrap(), 42);
+     }
+ 
 -    async fn handle_request(
 -        self: Arc<Self>,
 -        req: Request,
@@ -2978,7 +3213,19 @@ index 54a3356..0a59dc4 100644
 -            }
 -
 -            Ok(())
--        });
++    #[tokio::test]
++    async fn header_read_timeout_closes_idle_connection() {
++        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
++        let addr = listener.local_addr().unwrap();
++        let _client = tokio::net::TcpStream::connect(addr).await.unwrap();
++        let (server_sock, _) = listener.accept().await.unwrap();
++        let service = service_fn(|_req: Request<Incoming>| async {
++            Ok::<_, std::convert::Infallible>(Response::new(
++                Empty::<hyper::body::Bytes>::new()
++                    .map_err(|e| match e {})
++                    .boxed_unsync(),
++            ))
+         });
 -
 -        match receiver.await {
 -            Ok(Ok(resp)) => Ok(resp),
@@ -2994,73 +3241,28 @@ index 54a3356..0a59dc4 100644
 -                let e = match task.await {
 -                    Ok(e) => {
 -                        e.expect_err("if the receiver has an error, the task must have failed")
-+    service: ServicePre<WasiPreview3Ctx>,
-+    cancel: &CancellationToken,
-+) -> Result<()> {
-+    let addr: SocketAddr = env
-+        .iter()
-+        .rev()
-+        .find(|(name, _)| name == "WASMTIME_HTTP_PROXY_SOCKET_ADDR")
-+        .map_or("0.0.0.0:8080", |(_, value)| value.as_str())
-+        .parse()
-+        .context("invalid WASMTIME_HTTP_PROXY_SOCKET_ADDR")?;
-+    let listener = TcpListener::bind(addr)
-+        .await
-+        .with_context(|| format!("binding HTTP listener at {addr}"))?;
-+    let host = Arc::new(Host {
-+        service,
-+        args: args.to_vec(),
-+        env,
-+        capacity: Arc::new(Semaphore::new(32)),
-+    });
-+    let mut connections = JoinSet::new();
-+    loop {
-+        tokio::select! {
-+            _ = cancel.cancelled() => break,
-+            Some(_) = connections.join_next(), if !connections.is_empty() => (),
-+            accepted = listener.accept(), if connections.len() < 128 => {
-+                let (socket, _) = accepted?;
-+                let host = host.clone();
-+                let cancel = cancel.clone();
-+                connections.spawn(async move {
-+                    let service = service_fn(move |request| {
-+                        let host = host.clone();
-+                        async move {
-+                            let response = host.handle(request).await.unwrap_or_else(|e| {
-+                                log::warn!("HTTP handler failed: {e:#}");
-+                                let mut response = Response::new(Empty::new().map_err(|e| match e {}).boxed_unsync());
-+                                *response.status_mut() = StatusCode::INTERNAL_SERVER_ERROR;
-+                                response
-+                            });
-+                            Ok::<_, std::convert::Infallible>(response)
-+                        }
-+                    });
-+                    let connection = http1::Builder::new().serve_connection(TokioIo::new(socket), service);
-+                    tokio::pin!(connection);
-+                    let result = tokio::select! {
-+                        result = &mut connection => result,
-+                        _ = cancel.cancelled() => {
-+                            connection.as_mut().graceful_shutdown();
-+                            connection.await
-+                        }
-+                    };
-+                    if let Err(e) = result {
-+                        log::debug!("HTTP connection ended: {e}");
-                     }
+-                    }
 -                    Err(e) => e.into(),
 -                };
 -
 -                bail!("guest never invoked `response-outparam::set` method: {e:?}")
-+                });
-             }
-         }
-     }
+-            }
+-        }
+-    }
 -
 -    fn next_req_id(&self) -> u64 {
 -        self.next_id.fetch_add(1, Ordering::Relaxed)
--    }
-+    while connections.join_next().await.is_some() {}
-+    Ok(())
++        let result = tokio::time::timeout(
++            Duration::from_secs(2),
++            http1::Builder::new()
++                .timer(TokioTimer)
++                .header_read_timeout(Duration::from_millis(50))
++                .serve_connection(TokioIo::new(server_sock), service),
++        )
++        .await
++        .expect("hyper header_read_timeout must fire before outer timeout");
++        assert!(result.is_err());
+     }
  }
 diff --git a/crates/containerd-shim-wasmtime/src/instance.rs b/crates/containerd-shim-wasmtime/src/instance.rs
 index 0c48e94..9325ce1 100644

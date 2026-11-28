@@ -138,12 +138,21 @@ impl Body for Exchange {
 }
 
 async fn forward(
-    mut req: Request<Incoming>,
+    req: Request<Incoming>,
     target: &Destination,
     capacity: OwnedSemaphorePermit,
 ) -> Result<Response<HttpBody>> {
+    forward_on(req, target, capacity, std::path::Path::new(SOCKET)).await
+}
+
+async fn forward_on(
+    mut req: Request<Incoming>,
+    target: &Destination,
+    capacity: OwnedSemaphorePermit,
+    socket_path: &std::path::Path,
+) -> Result<Response<HttpBody>> {
     let (mut lease, socket) = timeout(DEADLINE, async {
-        let mut lease = UnixStream::connect(SOCKET).await?;
+        let mut lease = UnixStream::connect(socket_path).await?;
         lease
             .write_u8(u8::try_from(target.route.path.len())?)
             .await?;
@@ -175,16 +184,31 @@ async fn forward(
         headers.remove(key);
     }
     headers.insert(header::HOST, target.route.backend.to_string().parse()?);
-    let (mut sender, connection) = client::handshake(TokioIo::new(socket)).await?;
+    let (mut sender, connection) = match client::handshake(TokioIo::new(socket)).await {
+        Ok(pair) => pair,
+        Err(e) => {
+            let _ = lease.write_u8(1).await;
+            return Err(anyhow::Error::from(e));
+        },
+    };
     let task = tokio::spawn(async move {
         let _ = connection.await;
     });
     let backend = BackendConnection(task.abort_handle());
-    let received = tokio::select! {
-        r = timeout(Duration::from_secs(60), sender.send_request(req)) => r?,
+    let mut response = tokio::select! {
+        r = timeout(Duration::from_secs(60), sender.send_request(req)) => match r {
+            Ok(Ok(response)) => response,
+            Ok(Err(e)) => {
+                let _ = lease.write_u8(1).await;
+                return Err(anyhow::Error::from(e));
+            },
+            Err(e) => {
+                let _ = lease.write_u8(1).await;
+                return Err(anyhow::Error::from(e));
+            },
+        },
         _ = lease.read_u8() => anyhow::bail!("controller disconnected"),
     };
-    let mut response = received?;
     strip_hop_headers(response.headers_mut());
     let (parts, body) = response.into_parts();
     Ok(Response::from_parts(
@@ -259,7 +283,14 @@ pub(super) async fn run(routes: Vec<Route>) -> Result<()> {
     let listener = TcpListener::bind("0.0.0.0:8080").await?;
     let connections = Arc::new(Semaphore::new(64));
     loop {
-        let (socket, _) = listener.accept().await?;
+        let (socket, _) = match listener.accept().await {
+            Ok(accepted) => accepted,
+            Err(e) => {
+                eprintln!("gateway accept error: {e}");
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                continue;
+            },
+        };
         let Ok(permit) = connections.clone().try_acquire_owned() else {
             continue;
         };
@@ -276,5 +307,102 @@ pub(super) async fn run(routes: Vec<Route>) -> Result<()> {
                 .serve_connection(TokioIo::new(socket), service)
                 .await;
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::net::UnixListener;
+
+    async fn serve_one_gateway_request(
+        gw_listener: TcpListener,
+        target: Arc<Destination>,
+        sock_path: std::path::PathBuf,
+    ) {
+        let (socket, _) = gw_listener.accept().await.unwrap();
+        let service = service_fn(move |req| {
+            let target = target.clone();
+            let sock_path = sock_path.clone();
+            async move {
+                let permit = target.limit.clone().try_acquire_owned().unwrap();
+                let resp = forward_on(req, &target, permit, &sock_path)
+                    .await
+                    .unwrap_or_else(|_| reply(StatusCode::SERVICE_UNAVAILABLE));
+                Ok::<_, Infallible>(resp)
+            }
+        });
+        let _ = server::Builder::new()
+            .serve_connection(TokioIo::new(socket), service)
+            .await;
+    }
+
+    #[tokio::test]
+    async fn forward_signals_backend_failure_when_request_fails_after_connect() {
+        let sock_path =
+            std::env::temp_dir().join(format!("activation-gw-test-{}.sock", std::process::id()));
+        let _ = std::fs::remove_file(&sock_path);
+        let controller_sock = UnixListener::bind(&sock_path).unwrap();
+        let controller = tokio::spawn(async move {
+            let (mut stream, _) = controller_sock.accept().await.unwrap();
+            let len = usize::from(stream.read_u8().await.unwrap());
+            let mut key = vec![0u8; len];
+            stream.read_exact(&mut key).await.unwrap();
+            assert_eq!(key, b"/hello");
+            stream.write_all(&[1]).await.unwrap();
+            let mut failure = [0u8];
+            let n = stream.read(&mut failure).await.unwrap();
+            (n, failure[0])
+        });
+
+        // Backend accepts TCP and immediately drops it so send_request fails after connect.
+        let backend_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let backend_addr = backend_listener.local_addr().unwrap();
+        let backend = tokio::spawn(async move {
+            let (conn, _) = backend_listener.accept().await.unwrap();
+            drop(conn);
+        });
+
+        let target = Arc::new(Destination {
+            route: Route {
+                path: "/hello".to_owned(),
+                deployment: "hello".to_owned(),
+                backend: backend_addr,
+                token_file: None,
+                public: true,
+            },
+            token: None,
+            limit: Arc::new(Semaphore::new(8)),
+            window: Mutex::new((Instant::now(), 0)),
+        });
+
+        // Drive forward_on through a real hyper::body::Incoming via a local server.
+        let gw_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let gw_addr = gw_listener.local_addr().unwrap();
+        let gw = tokio::spawn(serve_one_gateway_request(
+            gw_listener,
+            target,
+            sock_path.clone(),
+        ));
+
+        let resp = reqwest::Client::builder()
+            .no_proxy()
+            .build()
+            .unwrap()
+            .get(format!("http://{gw_addr}/hello"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), reqwest::StatusCode::SERVICE_UNAVAILABLE);
+
+        let (bytes_read, signal) = controller.await.unwrap();
+        assert_eq!(
+            (bytes_read, signal),
+            (1, 1),
+            "gateway must write failure byte 1 when backend fails after TCP connect"
+        );
+        let _ = backend.await;
+        let _ = gw.await;
+        let _ = std::fs::remove_file(sock_path);
     }
 }
