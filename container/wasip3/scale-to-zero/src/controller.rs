@@ -29,29 +29,38 @@ struct Scale {
 }
 
 impl Api {
-    async fn scale_request(
-        &self,
-        deployment: &str,
-        desired: Option<u32>,
-    ) -> Result<reqwest::Response> {
-        let url = format!(
+    /// Build the in-cluster client from the CA and namespace mounted in the controller.
+    fn from_identity() -> Result<Self> {
+        let ca = std::fs::read(format!("{IDENTITY}/ca.crt"))?;
+        let client = Client::builder()
+            .no_proxy()
+            .redirect(reqwest::redirect::Policy::none())
+            .timeout(Duration::from_secs(3))
+            .add_root_certificate(Certificate::from_pem(&ca)?)
+            .build()?;
+        let namespace = std::fs::read_to_string(format!("{IDENTITY}/namespace"))?
+            .trim()
+            .to_owned();
+        Ok(Self { client, namespace })
+    }
+
+    /// Address the scale subresource in the controller's namespace.
+    fn scale_url(&self, deployment: &str) -> String {
+        format!(
             "https://kubernetes.default.svc/apis/apps/v1/namespaces/{}/deployments/{deployment}/scale",
             self.namespace
-        );
-        let request = match desired {
-            Some(n) => self
-                .client
-                .patch(url)
-                .json(&serde_json::json!({"spec":{"replicas":n}}))
-                .header("content-type", "application/merge-patch+json"),
-            None => self.client.get(url),
-        };
+        )
+    }
+
+    /// Reload the projected token for each request so rotation takes effect.
+    async fn send_authenticated(request: reqwest::RequestBuilder) -> Result<reqwest::Response> {
         let token = std::fs::read_to_string(format!("{IDENTITY}/token"))?;
         Ok(request.bearer_auth(token.trim()).send().await?)
     }
 
     async fn get_scale(&self, deployment: &str) -> Result<Option<Scale>> {
-        let response = self.scale_request(deployment, None).await?;
+        let request = self.client.get(self.scale_url(deployment));
+        let response = Self::send_authenticated(request).await?;
         if response.status() == reqwest::StatusCode::NOT_FOUND {
             return Ok(None);
         }
@@ -59,7 +68,12 @@ impl Api {
     }
 
     async fn set_replicas(&self, deployment: &str, desired: u32) -> Result<()> {
-        self.scale_request(deployment, Some(desired))
+        let request = self
+            .client
+            .patch(self.scale_url(deployment))
+            .json(&serde_json::json!({"spec":{"replicas":desired}}))
+            .header("content-type", "application/merge-patch+json");
+        Self::send_authenticated(request)
             .await?
             .error_for_status()?;
         Ok(())
@@ -81,6 +95,32 @@ struct Target {
     connections: Semaphore,
 }
 
+impl Target {
+    /// Reconcile on startup in case the previous controller left a Deployment running.
+    fn new(route: Route) -> Self {
+        Self {
+            route,
+            connections: Semaphore::new(8),
+            state: Mutex::new(State {
+                ready: false,
+                reconcile_idle: true,
+                leases: 0,
+                starting: None,
+                last_release: Instant::now(),
+            }),
+        }
+    }
+}
+
+impl State {
+    /// Failed starts drain immediately. Healthy targets get the full idle interval.
+    fn due_for_downscale(&self) -> bool {
+        self.leases == 0
+            && self.reconcile_idle
+            && (self.starting.is_some() || self.last_release.elapsed() >= IDLE)
+    }
+}
+
 struct Controller {
     api: Api,
     targets: Vec<Target>,
@@ -91,13 +131,39 @@ struct Controller {
 }
 
 impl Controller {
+    /// Wait for the previous pod and its Service endpoint to drain before a cold start.
+    async fn wait_for_drain(&self, route: &Route, mut scale: Scale) -> Result<()> {
+        while scale.status.replicas != 0 || reachable(route).await {
+            sleep(POLL).await;
+            scale = self
+                .api
+                .get_scale(&route.deployment)
+                .await?
+                .context("deployment removed during drain")?;
+            ensure!(scale.spec.replicas == 0, "target changed during drain");
+        }
+        Ok(())
+    }
+
+    /// Space scale-up attempts across routes, including attempts whose PATCH fails.
+    async fn scale_up(&self, name: &str) -> Result<()> {
+        let mut last_start = self.last_start.lock().await;
+        if let Some(last) = *last_start {
+            tokio::time::sleep_until(last + Duration::from_secs(2)).await;
+        }
+        *last_start = Some(Instant::now());
+        self.api.set_replicas(name, 1).await?;
+        eprintln!("scale up {name}");
+        Ok(())
+    }
+
+    /// Hold the route lock through activation. After a failed start the reaper
+    /// retains the shared startup permit until the workload has drained.
     async fn activate(&self, target: &Target, state: &mut State) -> Result<()> {
-        // activate holds the route lock. A permit left here by a previous
-        // request means its start failed or timed out; the reaper owns its drain.
         ensure!(state.starting.is_none(), "previous startup is draining");
         let permit = self.startup_slot.clone().acquire_owned().await?;
         let name = &target.route.deployment;
-        let mut scale = self
+        let scale = self
             .api
             .get_scale(name)
             .await?
@@ -108,24 +174,8 @@ impl Controller {
         );
         state.starting = Some(permit);
         if scale.spec.replicas == 0 {
-            // A request may arrive just after scale-down. Never send it to a
-            // terminating pod still present in the Service routing table.
-            while scale.status.replicas != 0 || reachable(&target.route).await {
-                sleep(POLL).await;
-                scale = self
-                    .api
-                    .get_scale(name)
-                    .await?
-                    .context("deployment removed during drain")?;
-                ensure!(scale.spec.replicas == 0, "target changed during drain");
-            }
-            let mut budget = self.last_start.lock().await;
-            if let Some(last) = *budget {
-                tokio::time::sleep_until(last + Duration::from_secs(2)).await;
-            }
-            *budget = Some(Instant::now());
-            self.api.set_replicas(name, 1).await?;
-            eprintln!("scale up {name}");
+            self.wait_for_drain(&target.route, scale).await?;
+            self.scale_up(name).await?;
         }
         while !reachable(&target.route).await {
             sleep(POLL).await;
@@ -135,40 +185,35 @@ impl Controller {
         Ok(())
     }
 
-    async fn handle(&self, mut socket: UnixStream) -> Result<()> {
-        // Resolve a bounded route key against the controller's own enrollment.
+    /// Decode the gateway's length-prefixed key and resolve it to an enrolled route.
+    async fn read_target(&self, socket: &mut UnixStream) -> Result<&Target> {
         let mut key = [0u8; 128];
-        let len = timeout(Duration::from_secs(1), async {
-            let len = usize::from(socket.read_u8().await?);
-            ensure!(len > 0 && len <= key.len(), "invalid route key");
-            socket.read_exact(&mut key[..len]).await?;
-            Ok::<_, anyhow::Error>(len)
-        })
-        .await??;
-        let target = self
-            .targets
+        let len = usize::from(socket.read_u8().await?);
+        ensure!(len > 0 && len <= key.len(), "invalid route key");
+        socket.read_exact(&mut key[..len]).await?;
+        self.targets
             .iter()
             .find(|t| t.route.path.as_bytes() == &key[..len])
-            .context("unknown route")?;
+            .context("unknown route")
+    }
+
+    /// Count a lease only after the backend is ready, under the same route lock.
+    async fn acquire_lease(&self, target: &Target) -> Result<()> {
+        let mut state = target.state.lock().await;
+        if !state.ready {
+            state.reconcile_idle = true;
+            self.activate(target, &mut state).await?;
+        }
+        state.leases += 1;
+        Ok(())
+    }
+
+    /// Keep the route's connection permit until the gateway releases the lease.
+    async fn handle(&self, mut socket: UnixStream) -> Result<()> {
+        let target = timeout(Duration::from_secs(1), self.read_target(&mut socket)).await??;
         let _capacity = target.connections.try_acquire()?;
-        timeout(DEADLINE, async {
-            let mut state = target.state.lock().await;
-            if !state.ready {
-                state.reconcile_idle = true;
-                self.activate(target, &mut state).await?;
-            }
-            state.leases += 1;
-            Ok::<_, anyhow::Error>(())
-        })
-        .await??;
-        // The gateway keeps this socket until the response body ends or the
-        // caller disconnects. A gateway crash releases every outstanding lease.
-        let mut failure = [0u8];
-        let backend_failed = if socket.write_all(&[1]).await.is_ok() {
-            matches!(socket.read(&mut failure).await, Ok(1)) && failure[0] == 1
-        } else {
-            false
-        };
+        timeout(DEADLINE, self.acquire_lease(target)).await??;
+        let backend_failed = wait_for_release(&mut socket).await;
         let mut state = target.state.lock().await;
         state.leases -= 1;
         state.last_release = Instant::now();
@@ -178,16 +223,12 @@ impl Controller {
         Ok(())
     }
 
+    /// Reconcile an idle target without blocking on an activation in progress.
     async fn reap(&self, target: &Target) -> Result<()> {
         let Ok(mut state) = target.state.try_lock() else {
             return Ok(());
         };
-        if state.leases != 0 || !state.reconcile_idle {
-            return Ok(());
-        }
-        // A timed-out patch may already have created a pod. Drain it immediately
-        // and keep the shared permit until both the scale status and Service agree.
-        if state.starting.is_none() && state.last_release.elapsed() < IDLE {
+        if !state.due_for_downscale() {
             return Ok(());
         }
         state.ready = false;
@@ -210,6 +251,40 @@ impl Controller {
         state.reconcile_idle = false;
         Ok(())
     }
+
+    /// Poll enrolled targets and back off after a reconciliation error.
+    async fn reconcile_idle_targets(self: Arc<Self>) {
+        loop {
+            sleep(Duration::from_millis(250)).await;
+            for target in &self.targets {
+                if let Err(e) = self.reap(target).await {
+                    eprintln!("idle reconciliation: {e:#}");
+                    sleep(Duration::from_secs(1)).await;
+                }
+            }
+        }
+    }
+
+    /// Accept gateway connections on the shared Unix socket, up to the controller-wide limit.
+    async fn serve(self: Arc<Self>) -> Result<()> {
+        let listener = bind_socket(Path::new(SOCKET))?;
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(SOCKET, std::fs::Permissions::from_mode(0o660))?;
+        let limit = Arc::new(Semaphore::new(32));
+        loop {
+            let (socket, _) = listener.accept().await?;
+            let Ok(permit) = limit.clone().try_acquire_owned() else {
+                continue;
+            };
+            let controller = self.clone();
+            tokio::spawn(async move {
+                let _permit = permit;
+                if let Err(e) = controller.handle(socket).await {
+                    eprintln!("lease: {e:#}");
+                }
+            });
+        }
+    }
 }
 
 async fn reachable(route: &Route) -> bool {
@@ -223,64 +298,21 @@ async fn reachable(route: &Route) -> bool {
     )
 }
 
+/// Acknowledge the lease and wait for the gateway to close it or report a backend failure.
+async fn wait_for_release(socket: &mut UnixStream) -> bool {
+    let mut failure = [0u8];
+    socket.write_all(&[1]).await.is_ok()
+        && matches!(socket.read(&mut failure).await, Ok(1))
+        && failure[0] == 1
+}
+
 pub(super) async fn run(routes: Vec<Route>) -> Result<()> {
-    let ca = std::fs::read(format!("{IDENTITY}/ca.crt"))?;
-    let client = Client::builder()
-        .no_proxy()
-        .redirect(reqwest::redirect::Policy::none())
-        .timeout(Duration::from_secs(3))
-        .add_root_certificate(Certificate::from_pem(&ca)?)
-        .build()?;
-    let namespace = std::fs::read_to_string(format!("{IDENTITY}/namespace"))?
-        .trim()
-        .to_owned();
-    let targets = routes
-        .into_iter()
-        .map(|route| Target {
-            route,
-            connections: Semaphore::new(8),
-            state: Mutex::new(State {
-                ready: false,
-                reconcile_idle: true,
-                leases: 0,
-                starting: None,
-                last_release: Instant::now(),
-            }),
-        })
-        .collect();
     let controller = Arc::new(Controller {
-        api: Api { client, namespace },
-        targets,
+        api: Api::from_identity()?,
+        targets: routes.into_iter().map(Target::new).collect(),
         last_start: Mutex::new(None),
         startup_slot: Arc::new(Semaphore::new(1)),
     });
-    let timer = controller.clone();
-    tokio::spawn(async move {
-        loop {
-            sleep(Duration::from_millis(250)).await;
-            for target in &timer.targets {
-                if let Err(e) = timer.reap(target).await {
-                    eprintln!("idle reconciliation: {e:#}");
-                    sleep(Duration::from_secs(1)).await;
-                }
-            }
-        }
-    });
-    let listener = bind_socket(Path::new(SOCKET))?;
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::set_permissions(SOCKET, std::fs::Permissions::from_mode(0o660))?;
-    let limit = Arc::new(Semaphore::new(32));
-    loop {
-        let (socket, _) = listener.accept().await?;
-        let Ok(permit) = limit.clone().try_acquire_owned() else {
-            continue;
-        };
-        let controller = controller.clone();
-        tokio::spawn(async move {
-            let _permit = permit;
-            if let Err(e) = controller.handle(socket).await {
-                eprintln!("lease: {e:#}");
-            }
-        });
-    }
+    tokio::spawn(controller.clone().reconcile_idle_targets());
+    controller.serve().await
 }
