@@ -29,7 +29,11 @@ struct Scale {
 }
 
 impl Api {
-    async fn scale(&self, deployment: &str, desired: Option<u32>) -> Result<Scale> {
+    async fn scale_request(
+        &self,
+        deployment: &str,
+        desired: Option<u32>,
+    ) -> Result<reqwest::Response> {
         let url = format!(
             "https://kubernetes.default.svc/apis/apps/v1/namespaces/{}/deployments/{deployment}/scale",
             self.namespace
@@ -43,13 +47,22 @@ impl Api {
             None => self.client.get(url),
         };
         let token = std::fs::read_to_string(format!("{IDENTITY}/token"))?;
-        Ok(request
-            .bearer_auth(token.trim())
-            .send()
+        Ok(request.bearer_auth(token.trim()).send().await?)
+    }
+
+    async fn get_scale(&self, deployment: &str) -> Result<Option<Scale>> {
+        let response = self.scale_request(deployment, None).await?;
+        if response.status() == reqwest::StatusCode::NOT_FOUND {
+            return Ok(None);
+        }
+        Ok(Some(response.error_for_status()?.json().await?))
+    }
+
+    async fn set_replicas(&self, deployment: &str, desired: u32) -> Result<()> {
+        self.scale_request(deployment, Some(desired))
             .await?
-            .error_for_status()?
-            .json()
-            .await?)
+            .error_for_status()?;
+        Ok(())
     }
 }
 
@@ -79,23 +92,31 @@ struct Controller {
 
 impl Controller {
     async fn activate(&self, target: &Target, state: &mut State) -> Result<()> {
-        // Retain the slot even if the HTTP deadline expires after the API
-        // accepted a scale-up. Only readiness or a confirmed drain releases it.
-        if state.starting.is_none() {
-            state.starting = Some(self.startup_slot.clone().acquire_owned().await?);
-        }
+        // activate holds the route lock. A permit left here by a previous
+        // request means its start failed or timed out; the reaper owns its drain.
+        ensure!(state.starting.is_none(), "previous startup is draining");
+        let permit = self.startup_slot.clone().acquire_owned().await?;
         let name = &target.route.deployment;
-        let mut scale = self.api.scale(name, None).await?;
+        let mut scale = self
+            .api
+            .get_scale(name)
+            .await?
+            .context("deployment missing")?;
         ensure!(
             scale.spec.replicas <= 1,
             "target is managed by another scaler"
         );
+        state.starting = Some(permit);
         if scale.spec.replicas == 0 {
             // A request may arrive just after scale-down. Never send it to a
             // terminating pod still present in the Service routing table.
             while scale.status.replicas != 0 || reachable(&target.route).await {
                 sleep(POLL).await;
-                scale = self.api.scale(name, None).await?;
+                scale = self
+                    .api
+                    .get_scale(name)
+                    .await?
+                    .context("deployment removed during drain")?;
                 ensure!(scale.spec.replicas == 0, "target changed during drain");
             }
             let mut budget = self.last_start.lock().await;
@@ -103,7 +124,7 @@ impl Controller {
                 tokio::time::sleep_until(last + Duration::from_secs(2)).await;
             }
             *budget = Some(Instant::now());
-            self.api.scale(name, Some(1)).await?;
+            self.api.set_replicas(name, 1).await?;
             eprintln!("scale up {name}");
         }
         while !reachable(&target.route).await {
@@ -134,7 +155,6 @@ impl Controller {
             let mut state = target.state.lock().await;
             if !state.ready {
                 state.reconcile_idle = true;
-                state.last_release = Instant::now();
                 self.activate(target, &mut state).await?;
             }
             state.leases += 1;
@@ -162,21 +182,28 @@ impl Controller {
         let Ok(mut state) = target.state.try_lock() else {
             return Ok(());
         };
-        if state.leases != 0 || !state.reconcile_idle || state.last_release.elapsed() < IDLE {
+        if state.leases != 0 || !state.reconcile_idle {
+            return Ok(());
+        }
+        // A timed-out patch may already have created a pod. Drain it immediately
+        // and keep the shared permit until both the scale status and Service agree.
+        if state.starting.is_none() && state.last_release.elapsed() < IDLE {
             return Ok(());
         }
         state.ready = false;
         let name = &target.route.deployment;
-        let scale = self.api.scale(name, None).await?;
-        if scale.spec.replicas == 1 {
-            self.api.scale(name, Some(0)).await?;
-            eprintln!("scale down {name}");
+        if let Some(scale) = self.api.get_scale(name).await? {
+            if scale.spec.replicas == 1 {
+                self.api.set_replicas(name, 0).await?;
+                eprintln!("scale down {name}");
+            }
+            if state.starting.is_some() && (scale.spec.replicas != 0 || scale.status.replicas != 0)
+            {
+                return Ok(());
+            }
         }
-        if state.starting.is_some()
-            && (scale.spec.replicas != 0
-                || scale.status.replicas != 0
-                || reachable(&target.route).await)
-        {
+        // A deleted Deployment can still have a terminating Service endpoint.
+        if state.starting.is_some() && reachable(&target.route).await {
             return Ok(());
         }
         state.starting.take();

@@ -1,0 +1,13 @@
+[workspace]
+
+[package]
+name = "activation-test-guest"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+wasip3 = { version = "=0.10.0", features = ["async-spawn"] }

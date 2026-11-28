@@ -12,6 +12,7 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use serde_json::{Value, json};
 
@@ -57,6 +58,34 @@ struct RestartBackoff {
 struct ProbeTracker {
     next_run: Option<tokio::time::Instant>,
     consecutive_failures: u32,
+    consecutive_successes: u32,
+    passing: bool,
+    startup_retries: usize,
+}
+
+const INITIAL_TCP_RETRIES: [Duration; 3] = [
+    Duration::from_millis(100),
+    Duration::from_millis(200),
+    Duration::from_millis(400),
+];
+
+impl ProbeTracker {
+    fn record(&mut self, success: bool, success_threshold: u32, failure_threshold: u32) {
+        if success {
+            self.consecutive_failures = 0;
+            self.consecutive_successes = self.consecutive_successes.saturating_add(1);
+            if self.consecutive_successes >= success_threshold {
+                self.passing = true;
+                self.startup_retries = INITIAL_TCP_RETRIES.len();
+            }
+        } else {
+            self.consecutive_successes = 0;
+            self.consecutive_failures = self.consecutive_failures.saturating_add(1);
+            if self.consecutive_failures >= failure_threshold {
+                self.passing = false;
+            }
+        }
+    }
 }
 
 /// Next restart delay: doubles after each quick failure, resets after a long run.
@@ -5840,7 +5869,7 @@ impl PodReconciler {
                 .get(&key)
                 .filter(|tracker| tracker.next_run.is_some_and(|due| due > probe_start))
             {
-                return Ok(tracker.consecutive_failures < failure_threshold);
+                return Ok(tracker.passing);
             }
         }
 
@@ -5852,15 +5881,28 @@ impl PodReconciler {
             .probe_trackers
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let tracker = trackers.entry(key).or_default();
-        tracker.next_run = probe_start.checked_add(std::time::Duration::from_secs(period_secs));
-        if success {
-            tracker.consecutive_failures = 0;
-            Ok(true)
-        } else {
-            tracker.consecutive_failures += 1;
-            Ok(tracker.consecutive_failures < failure_threshold)
+        let tracker = trackers.entry(key).or_insert_with(|| ProbeTracker {
+            passing: probe_kind == "liveness",
+            ..ProbeTracker::default()
+        });
+        let success_threshold = probe
+            .get("successThreshold")
+            .and_then(Value::as_u64)
+            .and_then(|v| u32::try_from(v).ok())
+            .unwrap_or(1)
+            .max(1);
+        tracker.record(success, success_threshold, failure_threshold);
+        let period = Duration::from_secs(period_secs);
+        tracker.next_run = probe_start.checked_add(period);
+        if !success
+            && probe_kind == "readiness"
+            && probe.get("tcpSocket").is_some()
+            && let Some(delay) = INITIAL_TCP_RETRIES.get(tracker.startup_retries)
+        {
+            tracker.startup_retries += 1;
+            tracker.next_run = tokio::time::Instant::now().checked_add(*delay);
         }
+        Ok(tracker.passing)
     }
 
     async fn evaluate_container_probes(
@@ -9306,6 +9348,119 @@ mod tests {
                 }
             });
             assert_eq!(pod_priority(&pod), expected, "class_name: {class_name}");
+        }
+    }
+
+    async fn observe_tcp_readiness(reconciler: &PodReconciler, container: &Value) -> (bool, bool) {
+        // A virtual timeout can fire while the OS is servicing a real TCP connect.
+        tokio::time::resume();
+        let result = reconciler
+            .evaluate_container_probes(Some("hello"), "guest", container, 0, Some("127.0.0.1"))
+            .await
+            .unwrap();
+        tokio::time::pause();
+        result
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn initial_tcp_readiness_retries_before_the_regular_period() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (_, reconciler, _) = setup_reconciler_test(&temp, "node-1");
+        let address = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap();
+        let port = address.port();
+        let container = json!({"name": "http", "readinessProbe": {
+            "tcpSocket": {"port": port}, "periodSeconds": 1, "failureThreshold": 1
+        }});
+        let probe = || observe_tcp_readiness(&reconciler, &container);
+        assert!(!probe().await.1);
+        let listener = std::net::TcpListener::bind(address).unwrap();
+        tokio::time::advance(std::time::Duration::from_millis(250)).await;
+        assert!(
+            probe().await.1,
+            "open port should become Ready during startup"
+        );
+        drop(listener);
+        tokio::time::advance(std::time::Duration::from_millis(500)).await;
+        assert!(
+            probe().await.1,
+            "warm checks must respect the configured period"
+        );
+        tokio::time::advance(std::time::Duration::from_millis(500)).await;
+        assert!(
+            !probe().await.1,
+            "the next regular check must detect the closure"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn initial_readiness_requires_configured_consecutive_successes() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (_, reconciler, runtime) = setup_reconciler_test(&temp, "node-1");
+        let container = json!({"name": "http", "readinessProbe": {
+            "exec": {"command": ["check"]}, "periodSeconds": 1, "successThreshold": 2
+        }});
+        let probe =
+            || reconciler.evaluate_container_probes(Some("hello"), "guest", &container, 0, None);
+        for (success, ready) in [(true, false), (false, false), (true, false), (true, true)] {
+            runtime.set_probe_result("check", success);
+            assert_eq!(probe().await.unwrap().1, ready);
+            tokio::time::advance(std::time::Duration::from_secs(1)).await;
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn initial_tcp_readiness_fast_retries_are_bounded() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (_, reconciler, _) = setup_reconciler_test(&temp, "node-1");
+        let address = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap();
+        let container = json!({"name": "http", "readinessProbe": {
+            "tcpSocket": {"port": address.port()}, "periodSeconds": 10
+        }});
+        let probe = || observe_tcp_readiness(&reconciler, &container);
+        for _ in 0..8 {
+            assert!(!probe().await.1);
+            tokio::time::advance(std::time::Duration::from_millis(250)).await;
+        }
+        let _listener = std::net::TcpListener::bind(address).unwrap();
+        assert!(
+            !probe().await.1,
+            "persistently failing probes should back off"
+        );
+        tokio::time::advance(std::time::Duration::from_secs(10)).await;
+        assert!(probe().await.1);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn initial_readiness_requires_a_success_before_applying_failure_threshold() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (_, reconciler, runtime) = setup_reconciler_test(&temp, "node-1");
+        let container = json!({"name": "http", "readinessProbe": {
+            "exec": {"command": ["check"]}, "periodSeconds": 1, "failureThreshold": 3
+        }});
+        let probe =
+            || reconciler.evaluate_container_probes(Some("hello"), "guest", &container, 0, None);
+        runtime.set_probe_result("check", false);
+        assert!(
+            !probe().await.unwrap().1,
+            "failed first probe must keep endpoints unready"
+        );
+        assert!(
+            !probe().await.unwrap().1,
+            "cached first failure must also be unready"
+        );
+        runtime.set_probe_result("check", true);
+        tokio::time::advance(std::time::Duration::from_secs(1)).await;
+        assert!(probe().await.unwrap().1);
+        runtime.set_probe_result("check", false);
+        for expected_ready in [true, true, false] {
+            tokio::time::advance(std::time::Duration::from_secs(1)).await;
+            assert_eq!(probe().await.unwrap().1, expected_ready);
         }
     }
 

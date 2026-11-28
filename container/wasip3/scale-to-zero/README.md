@@ -2,11 +2,13 @@
 
 The gateway owns the exact route `/hello`. It authenticates the caller, opens a lease on the controller's Unix socket and waits for the Wasmtime shim to accept TCP connections. It forwards the original request to `/` on the configured Service, including its query string and body. Each request still gets a fresh WASI guest in the shim. The gateway releases the lease when the response stream ends or the exchange is dropped. After 30 idle seconds the controller requests zero replicas. A request during shutdown waits for the old endpoint to drain before starting a new pod.
 
-The demo pod has a TCP readiness probe on port 8080 with a one-second period. Diorama publishes a ready Service endpoint after the kubelet can connect to the shim. This check opens a TCP connection without invoking the WASI guest.
+The demo pod has a TCP readiness probe on port 8080 with a one-second period. During initial startup, the kubelet retries a failed TCP readiness check after 100, 200 and 400 milliseconds, then uses the configured period. A successful readiness transition also ends the fast retries. This check opens a TCP connection without invoking the WASI guest.
 
 The gateway and controller are separate unprivileged containers. Only the controller gets a Kubernetes token. Enrollment requires a route in the operator-owned ConfigMap and a namespaced Role granting `get` and `patch` on the named `deployments/scale`. The controller accepts only configured route keys over its socket. It allows one cold start at a time across its routes and spaces starts at least two seconds apart. Each route accepts up to eight concurrent exchanges and 16 authenticated requests per second. A full queue or a 20-second startup timeout returns HTTP 503. The rate limit returns 429.
 
 Run one controller for the enrolled Deployments and give it exclusive ownership of their replica counts. This example uses one namespace and a trusted Podman network. The backend Service is reachable within the cluster, so send all application traffic through the gateway for authentication and idle accounting. The host publishes the HTTP gateway on loopback. Routes are private unless explicitly marked `"public":true`. Restart the activation Deployment after changing route configuration or rotating its gateway credential.
+
+If a cold start times out, the controller immediately begins scaling that workload down. Retries for that route receive 503 while it drains. Other routes may use the shared startup slot once the failed Deployment reaches zero replicas and its Service stops accepting connections. If the Deployment was deleted during startup, the controller still checks that the Service has drained before releasing the slot.
 
 ## Install
 
@@ -69,3 +71,15 @@ curl --noproxy '*' -sS -H @"$work/hello.header" \
 ```
 
 Expect `200` and `Hello, WASI!` on that request. A second request while warm avoids pod startup. After the final response, allow 30 seconds for the scale patch and a few more seconds for pod removal. The shared activation pod stays running. Observe scaling decisions with `kubectl -n http-activation logs deployment/activation -c controller`.
+
+## Run the acceptance tests
+
+The suite creates a disposable Diorama node and private credentials, installs the gateway and controller, and exercises two real WASI Deployments. Use a local node image that includes the HTTP shim, CoreDNS, pause and BusyBox. From this directory, build the Linux activation binary for the node as above, then run the following commands with the matching node image and binary.
+
+```sh
+rustup target add wasm32-wasip3
+cargo build --locked --release --target wasm32-wasip3 --target-dir target --manifest-path tests/guest/Cargo.toml
+ENGINE=podman tests/e2e.py "$node_image" "$activation_binary" target/wasm32-wasip3/release/activation_test_guest.wasm
+```
+
+The suite checks private-route authentication at zero, shared startup for concurrent requests, a 35-second streaming response, a request during shutdown, failed-start recovery and cleanup. It also restarts the controller while the guest is warm and checks that it can resume serving the same pod and scale it to zero without further traffic. CI runs the same tests against the candidate Linux node and shim.

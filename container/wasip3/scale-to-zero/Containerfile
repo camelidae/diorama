@@ -1,4 +1,4 @@
 FROM scratch
-COPY diorama-http-activation /activation
+COPY --chmod=0555 diorama-http-activation /activation
 USER 65532:65532
 ENTRYPOINT ["/activation"]
