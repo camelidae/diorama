@@ -79,3 +79,6 @@ mod tests {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod dependency_advisories;
