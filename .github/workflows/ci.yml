@@ -156,11 +156,19 @@ jobs:
         with:
           name: pr-binaries
           path: node-binaries
+      - name: Load the offline runtime and its bundled workload images
+        working-directory: ${{ runner.temp }}
+        run: |
+          bundle=diorama-v0.1.6-linux-amd64-container-offline.tar.gz
+          curl --fail --location --retry 3 --output "$bundle" \
+            "https://github.com/camelidae/diorama/releases/download/v0.1.6/$bundle"
+          echo "5947e7a9c9ac234e84da8a2fb605a738edcb7b6696ab9f67aeaf803856325051  $bundle" | sha256sum --check
+          tar -xzOf "$bundle" ./images/diorama.tar.gz | docker load
       - name: Install the candidate node and shim over the offline runtime image
         run: |
           docker build -f container/wasip3/Dockerfile --target wasip3 -t activation-shim:ci .
           docker build -t activation-node:ci -f - node-binaries <<'DOCKERFILE'
-          FROM ghcr.io/camelidae/diorama:v0.1.6
+          FROM ghcr.io/geoffsee/diorama:v0.1.6
           COPY --from=activation-shim:ci /out/containerd-shim-wasmtime-v1 /usr/local/bin/
           COPY --chmod=755 diorama dioramactl /usr/local/bin/
           DOCKERFILE
