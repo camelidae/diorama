@@ -1,4 +1,4 @@
-//! Check all locked versions against the unaffected and patched RustSec ranges.
+//! Check all locked versions against the unaffected and patched `RustSec` ranges.
 
 use semver::{Version, VersionReq};
 use serde::Deserialize;
