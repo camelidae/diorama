@@ -103,8 +103,7 @@ fn start_upload(app: &App, name: &str) -> Response {
     if let Err(err) = app.store.put(&key, b"") {
         return Response::text(500, err.to_string());
     }
-    // Trailing `?` lets clients that append `&digest=` (registry.py, some
-    // Distribution clients) form a valid query string without a separate `?`.
+    // Some Distribution clients append `&digest=` directly to the upload location.
     let location = format!("/v2/{name}/blobs/uploads/{id}?");
     // Omit Range while no bytes have been received; `0-0` would claim one byte.
     Response::empty(202)

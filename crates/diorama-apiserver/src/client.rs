@@ -4507,6 +4507,16 @@ impl KubernetesApiClient {
         name: &str,
     ) -> Result<Value, ApiserverError> {
         self.check_auth_detailed("get", group, plural, Some(namespace), Some(name))?;
+        self.read_workload(group, plural, namespace, name).await
+    }
+
+    async fn read_workload(
+        &self,
+        group: &str,
+        plural: &str,
+        namespace: &str,
+        name: &str,
+    ) -> Result<Value, ApiserverError> {
         let key = if group.is_empty() {
             format!("{}/{plural}/{namespace}/{name}", self.storage.prefix())
         } else {
@@ -4717,10 +4727,81 @@ impl KubernetesApiClient {
         plural: &str,
         namespace: &str,
         name: &str,
-        mut doc: Value,
+        doc: Value,
         dry_run: bool,
     ) -> Result<Value, ApiserverError> {
         self.check_auth_detailed("update", group, plural, Some(namespace), Some(name))?;
+        self.persist_workload(group, kind, plural, namespace, name, doc, dry_run)
+            .await
+    }
+
+    /// Operates on the Scale view using the caller's subresource permission.
+    /// Only the replica count is copied back into the stored workload.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) async fn workload_scale(
+        &self,
+        group: &str,
+        plural: &str,
+        namespace: &str,
+        name: &str,
+        verb: &str,
+        dry_run: bool,
+        update: impl FnOnce(&Value) -> Result<(Option<i32>, Option<String>), ApiserverError>,
+    ) -> Result<Value, ApiserverError> {
+        let kind = match (group, plural) {
+            ("apps", "deployments") => "Deployment",
+            ("apps", "replicasets") => "ReplicaSet",
+            ("apps", "statefulsets") => "StatefulSet",
+            ("", "replicationcontrollers") => "ReplicationController",
+            _ => {
+                return Err(ApiserverError::NotFound {
+                    resource: format!("{plural}/scale"),
+                    name: name.to_owned(),
+                });
+            },
+        };
+        self.check_auth_detailed(
+            verb,
+            group,
+            &format!("{plural}/scale"),
+            Some(namespace),
+            Some(name),
+        )?;
+        let mut doc = self.read_workload(group, plural, namespace, name).await?;
+        if verb == "get" {
+            return Ok(doc);
+        }
+        let (replicas, resource_version) = update(&doc)?;
+        let Some(count) = replicas.filter(|count| *count >= 0) else {
+            return Err(ApiserverError::BadRequest {
+                message: "scale requires a nonnegative int32 spec.replicas".into(),
+            });
+        };
+        if let Some(rv) = resource_version.filter(|rv| !rv.is_empty()) {
+            if !doc["metadata"].is_object() {
+                doc["metadata"] = json!({});
+            }
+            doc["metadata"]["resourceVersion"] = json!(rv);
+        }
+        if !doc["spec"].is_object() {
+            doc["spec"] = json!({});
+        }
+        doc["spec"]["replicas"] = json!(count);
+        self.persist_workload(group, kind, plural, namespace, name, doc, dry_run)
+            .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn persist_workload(
+        &self,
+        group: &str,
+        kind: &str,
+        plural: &str,
+        namespace: &str,
+        name: &str,
+        mut doc: Value,
+        dry_run: bool,
+    ) -> Result<Value, ApiserverError> {
         if plural == "configmaps" {
             Self::validate_configmap_doc(&doc)?;
         }

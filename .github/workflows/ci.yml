@@ -139,3 +139,49 @@ jobs:
             target/dist/dioramactl
           if-no-files-found: error
           retention-days: 1
+
+  wasm-http:
+    name: WASI HTTP scale-to-zero
+    needs: build-candidate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: $/.github/actions/setup-rust
+        with:
+          cache-key: wasm-http
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: pr-binaries
+          path: node-binaries
+      - name: Load the offline runtime and its bundled workload images
+        working-directory: ${{ runner.temp }}
+        run: |
+          bundle=diorama-v0.1.6-linux-amd64-container-offline.tar.gz
+          curl --fail --location --retry 3 --output "$bundle" \
+            "https://github.com/camelidae/diorama/releases/download/v0.1.6/$bundle"
+          echo "5947e7a9c9ac234e84da8a2fb605a738edcb7b6696ab9f67aeaf803856325051  $bundle" | sha256sum --check
+          tar -xzOf "$bundle" ./images/diorama.tar.gz | docker load
+      - name: Install the candidate node and shim over the offline runtime image
+        run: |
+          docker build -f container/wasip3/Dockerfile --target wasip3 -t activation-shim:ci .
+          docker build -t activation-node:ci -f - node-binaries <<'DOCKERFILE'
+          FROM ghcr.io/geoffsee/diorama:v0.1.6
+          COPY --from=activation-shim:ci /out/containerd-shim-wasmtime-v1 /usr/local/bin/
+          COPY --chmod=755 diorama dioramactl /usr/local/bin/
+          DOCKERFILE
+      - name: Exercise cold starts, streaming, draining and failed-start recovery
+        working-directory: container/wasip3/scale-to-zero
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends musl-tools
+          rustup target add wasm32-wasip3 x86_64-unknown-linux-musl
+          CC_x86_64_unknown_linux_musl=musl-gcc CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER=musl-gcc \
+            cargo build --locked --release --target x86_64-unknown-linux-musl
+          cargo build --locked --release --target wasm32-wasip3 --target-dir target \
+            --manifest-path tests/guest/Cargo.toml
+          cargo run --locked --manifest-path ../fixtures/Cargo.toml -- e2e \
+            activation-node:ci target/x86_64-unknown-linux-musl/release/diorama-http-activation \
+            target/wasm32-wasip3/release/activation_test_guest.wasm

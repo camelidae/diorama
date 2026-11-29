@@ -19,7 +19,7 @@ flate2 = { version = "=1.1.10", default-features = false, features = ["rust_back
 zstd = { version = "=0.14.3", default-features = false }
 
 [target.'cfg(unix)'.dependencies]
-rustix = { version = "=1.1.5", features = ["fs"] }
+rustix = { version = "=1.1.6", features = ["fs"] }
 
 [[test]]
 name = "suite"

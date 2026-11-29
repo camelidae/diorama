@@ -13,7 +13,7 @@ cd container/wasip3/oci-registry
 cargo test
 cargo run --release -- --bind 127.0.0.1:5000 --data /tmp/oci-reg
 curl -i http://127.0.0.1:5000/v2/
-python3 ../registry.py probe.tar native.tar http://127.0.0.1:5000
+cargo run --locked --manifest-path ../fixtures/Cargo.toml -- registry probe.tar native.tar http://127.0.0.1:5000
 ```
 
 ## Wasm build
@@ -22,7 +22,7 @@ python3 ../registry.py probe.tar native.tar http://127.0.0.1:5000
 rustup target add --toolchain nightly-2026-10-12 wasm32-wasip3
 cargo build --release --target wasm32-wasip3
 # artifact: target/wasm32-wasip3/release/oci-registry-wasip3.wasm
-python3 ../image.py target/wasm32-wasip3/release/oci-registry-wasip3.wasm oci-registry.tar
+cargo run --locked --manifest-path ../fixtures/Cargo.toml -- image target/wasm32-wasip3/release/oci-registry-wasip3.wasm oci-registry.tar
 ```
 
 ## Deploy

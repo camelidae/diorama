@@ -126,7 +126,7 @@ _dioramactl() {
         'upgrade:Upgrade diorama to a different version'
         'version:Print version information'
         'vm:Serve or diagnose the macOS Linux VM runtime'
-        'wasm:Package a WASI 0.3 command for cluster deploy'
+        'wasm:Package a WASI 0.3 component for cluster deploy'
     )
 
     _arguments -C \
@@ -189,7 +189,7 @@ complete -c dioramactl -n "__fish_use_subcommand" -a uninstall -d "Uninstall dio
 complete -c dioramactl -n "__fish_use_subcommand" -a upgrade -d "Upgrade diorama to a different version"
 complete -c dioramactl -n "__fish_use_subcommand" -a version -d "Print version information"
 complete -c dioramactl -n "__fish_use_subcommand" -a vm -d "Serve or diagnose the macOS Linux VM runtime"
-complete -c dioramactl -n "__fish_use_subcommand" -a wasm -d "Package a WASI 0.3 command for cluster deploy"
+complete -c dioramactl -n "__fish_use_subcommand" -a wasm -d "Package a WASI 0.3 component for cluster deploy"
 complete -c dioramactl -n "__fish_seen_subcommand_from wasm" -a deploy -d "Package a WASI command"
 complete -c dioramactl -n "__fish_seen_subcommand_from wasm" -l dry-run -d "Write artifacts without pushing or applying"
 complete -c dioramactl -n "__fish_seen_subcommand_from wasm" -l push-only -d "Push image without kubectl apply"

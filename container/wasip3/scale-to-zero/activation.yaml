@@ -1,0 +1,79 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: activation
+  namespace: http-activation
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app: activation}
+  template:
+    metadata:
+      labels: {app: activation}
+    spec:
+      serviceAccountName: activator
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: gateway
+          image: localhost/diorama-http-activation:local
+          imagePullPolicy: Never
+          args: [gateway]
+          ports: [{containerPort: 8080}]
+          securityContext:
+            runAsUser: 65532
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: ["ALL"]}
+          resources: {limits: {cpu: 250m, memory: 48Mi}}
+          volumeMounts:
+            - {name: routes, mountPath: /etc/activation, readOnly: true}
+            - {name: ipc, mountPath: /run/activation, readOnly: true}
+            - {name: gateway-key, mountPath: /run/private, readOnly: true}
+        - name: controller
+          image: localhost/diorama-http-activation:local
+          imagePullPolicy: Never
+          args: [controller]
+          securityContext:
+            runAsUser: 65533
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: ["ALL"]}
+          resources: {limits: {cpu: 250m, memory: 48Mi}}
+          volumeMounts:
+            - {name: routes, mountPath: /etc/activation, readOnly: true}
+            - {name: ipc, mountPath: /run/activation}
+            - {name: identity, mountPath: /run/identity, readOnly: true}
+      volumes:
+        - name: routes
+          configMap: {name: activation-routes}
+        - name: ipc
+          emptyDir: {}
+        - name: gateway-key
+          secret: {secretName: activation-gateway-key}
+        - name: identity
+          projected:
+            sources:
+              - serviceAccountToken:
+                  path: token
+                  expirationSeconds: 3600
+              - configMap:
+                  name: activation-ca
+                  items: [{key: ca.crt, path: ca.crt}]
+              - downwardAPI:
+                  items: [{path: namespace, fieldRef: {fieldPath: metadata.namespace}}]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: activation
+  namespace: http-activation
+spec:
+  type: NodePort
+  selector: {app: activation}
+  ports: [{port: 8080, targetPort: 8080, nodePort: 30082}]
