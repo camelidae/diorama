@@ -163,9 +163,9 @@ async fn test_unsupported_format_reuse_is_explicitly_rejected() {
     assert_eq!(err.diagnostic_code(), "datastore-fatal-error");
     assert!(err.to_string().contains("missing backup metadata file"));
 
-    // 2. Foreign unsupported format version (e.g. SQLite / Kine table format)
+    // 2. Unsupported backup format version
     let foreign_meta = BackupMetadata {
-        format_version: "sqlite-kine-v1".to_string(),
+        format_version: "unsupported-format-v1".to_string(),
         revision: 10,
         timestamp_secs: 123_456,
         total_keys: 1,

@@ -26,8 +26,8 @@ target-restricted Portainer/D2K roles unavailable. CoreDNS and pause remain bund
 in both variants.
 
 The current catalog contains eight runtime executables and seven images, including
-the diorama node image (`image-diorama`). Kubernetes components and Kine are not
-separate bundled assets. Offline manifests declare all 15 roles, with unsupported
+the diorama node image (`image-diorama`). The node image contains Diorama's
+Kubernetes components and datastore. Offline manifests declare all 15 roles, with unsupported
 optional images marked unavailable. Online manifests bundle the eight executables,
 CoreDNS and pause; the other images require a registry.
 

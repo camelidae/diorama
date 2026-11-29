@@ -383,7 +383,7 @@ async fn metrics_serving_attempt(reclaim_before_bind: bool) -> bool {
     );
     let datastore_size: f64 = body
         .lines()
-        .find_map(|line| line.strip_prefix("diorama_kine_db_size_bytes "))
+        .find_map(|line| line.strip_prefix("diorama_datastore_size_bytes "))
         .expect("datastore size series")
         .parse()
         .unwrap();

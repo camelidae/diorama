@@ -11,7 +11,7 @@ pub use validate::{
     HostContext, ValidatedConfig, ValidationWarning, normalize_image, resolve_runtime_endpoint,
 };
 mod runtime;
-pub use runtime::{RuntimeEndpoint, RuntimePath, RuntimeProbe, RuntimeSettings};
+pub use runtime::{DATASTORE_DIR, RuntimeEndpoint, RuntimePath, RuntimeProbe, RuntimeSettings};
 mod inventory;
 pub use inventory::{FIELDS, FieldSpec, FieldType};
 

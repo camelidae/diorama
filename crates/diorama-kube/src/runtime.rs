@@ -15,7 +15,7 @@ use diorama_apiserver::service::ApiserverService;
 use diorama_apiserver::storage::KubernetesStorage;
 use diorama_apiserver::supervisor::ApiserverAdapter;
 use diorama_apiserver::{ApiserverConfig, PodExec, PodLogReader};
-use diorama_config::ValidatedConfig;
+use diorama_config::{DATASTORE_DIR, ValidatedConfig};
 use diorama_containerd::{
     ContainerdPaths, ContainerdService, ContainerdServiceOptions, ImageImportConfig,
 };
@@ -518,7 +518,7 @@ impl NodeRuntime {
 
         let (node_ip, pki_dir, node_name) = initialize_pki(&state_dir, &config)?;
 
-        let datastore_dir = state_dir.join("datastore");
+        let datastore_dir = state_dir.join(DATASTORE_DIR);
         std::fs::create_dir_all(&datastore_dir)?;
         let mut datastore_cfg = DatastoreConfig::new(datastore_dir.clone()).with_client_tls(
             pki_dir.join("datastore-ca.crt"),
@@ -973,7 +973,7 @@ fn assemble_joined_controller(
     ))
     .reconcile()?;
 
-    let datastore_dir = state_dir.join("datastore");
+    let datastore_dir = state_dir.join(DATASTORE_DIR);
     std::fs::create_dir_all(&datastore_dir)?;
     let datastore_cfg = DatastoreConfig::new(datastore_dir)
         .with_client_tls(

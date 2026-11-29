@@ -88,8 +88,8 @@ on the host.
 
 ## Optional metrics HTTP lifecycle
 
-Datastore size measures the managed snapshot and WAL files. Component health
-series are not registered until they are connected to supervisor lifecycle state;
+`diorama_datastore_size_bytes` measures the managed snapshot and WAL files.
+Component health series are not registered until they are connected to supervisor lifecycle state;
 the endpoint does not publish static zero values as current component health.
 
 Runtime endpoint tests retry at most three fresh ports only after the supervisor

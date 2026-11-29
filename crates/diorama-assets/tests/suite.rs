@@ -8,8 +8,6 @@ mod decode;
 mod decoded_elf;
 #[path = "elf.rs"]
 mod elf;
-#[path = "elf_real.rs"]
-mod elf_real;
 #[path = "encoded.rs"]
 mod encoded;
 #[path = "inventory.rs"]

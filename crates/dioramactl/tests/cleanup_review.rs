@@ -8,7 +8,7 @@ use std::{
 fn data() -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
     for path in [
-        "kine/db",
+        "datastore",
         "local-path-storage",
         "containerd/root",
         "containerd/state",
@@ -70,7 +70,12 @@ fn reset_clears_actual_cluster_state_and_preserves_required_runtime_inputs() {
         &mut Vec::new(),
     )
     .unwrap();
-    for path in ["kine/db", "containerd/root", "containerd/state", "kubelet"] {
+    for path in [
+        "datastore",
+        "containerd/root",
+        "containerd/state",
+        "kubelet",
+    ] {
         assert!(!dir.path().join(path).exists(), "{path}");
     }
     for path in [
@@ -198,8 +203,8 @@ fn daemon_stop_and_removal_failures_never_delete_container_state() {
             .is_err()
         );
         assert_eq!(
-            fs::read_to_string(dir.path().join("kine/db/record")).unwrap(),
-            "kine/db"
+            fs::read_to_string(dir.path().join("datastore/record")).unwrap(),
+            "datastore"
         );
         assert!(dir.path().join("local-path-storage/record").is_file());
         assert!(
@@ -232,7 +237,7 @@ fn verified_absence_is_idempotent_for_uninstall_and_refused_for_reset() {
         )
         .is_err()
     );
-    assert!(dir.path().join("kine/db/record").is_file());
+    assert!(dir.path().join("datastore/record").is_file());
     for _ in 0..2 {
         run_container_cleanup(
             &mut engine,
@@ -249,7 +254,7 @@ fn verified_absence_is_idempotent_for_uninstall_and_refused_for_reset() {
         )
         .unwrap();
     }
-    assert!(!dir.path().join("kine/db").exists());
+    assert!(!dir.path().join("datastore").exists());
     assert!(!dir.path().join("local-path-storage").exists());
     assert!(dir.path().join("neighbor/record").is_file());
     assert!(!engine.calls.iter().any(|call| call == "docker rm diorama"));
@@ -273,7 +278,7 @@ fn ordinary_uninstall_retains_datastore_volumes_and_runtime_inputs() {
     .unwrap();
     assert_eq!(result.removed, <[std::path::PathBuf; 0]>::default());
     for path in [
-        "kine/db/record",
+        "datastore/record",
         "local-path-storage/record",
         "containerd/containerd",
         "containerd/root/record",
@@ -288,10 +293,10 @@ fn ordinary_uninstall_retains_datastore_volumes_and_runtime_inputs() {
 fn symlinked_parent_is_refused_before_service_stop_or_foreign_deletion() {
     let dir = data();
     let foreign = tempfile::tempdir().unwrap();
-    fs::create_dir(foreign.path().join("db")).unwrap();
-    fs::write(foreign.path().join("db/important"), "private").unwrap();
-    fs::remove_dir_all(dir.path().join("kine")).unwrap();
-    std::os::unix::fs::symlink(foreign.path(), dir.path().join("kine")).unwrap();
+    fs::create_dir(foreign.path().join("root")).unwrap();
+    fs::write(foreign.path().join("root/important"), "private").unwrap();
+    fs::remove_dir_all(dir.path().join("containerd")).unwrap();
+    std::os::unix::fs::symlink(foreign.path(), dir.path().join("containerd")).unwrap();
     let mut host = Host::default();
     assert!(
         run_host_cleanup(
@@ -306,7 +311,7 @@ fn symlinked_parent_is_refused_before_service_stop_or_foreign_deletion() {
     );
     assert_eq!(host.calls, <[std::string::String; 0]>::default());
     assert_eq!(
-        fs::read_to_string(foreign.path().join("db/important")).unwrap(),
+        fs::read_to_string(foreign.path().join("root/important")).unwrap(),
         "private"
     );
 }

@@ -16,6 +16,7 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 pub use crate::upgrade_integrity::seal_backup;
+use diorama_config::DATASTORE_DIR;
 use diorama_config::semver::{compare_versions, parse_version, supports_config_file};
 
 /// Directory under the data path holding pre-upgrade backups.
@@ -23,7 +24,7 @@ pub const BACKUP_DIR: &str = "backups";
 /// Container spec file recorded at install time under the data path.
 pub const CONTAINER_SPEC_FILE: &str = "container.spec";
 /// State directories (relative to the data path) captured before an upgrade.
-pub const BACKED_UP_STATE_DIRS: [&str; 2] = ["pki", "kine/db"];
+pub const BACKED_UP_STATE_DIRS: [&str; 2] = ["pki", DATASTORE_DIR];
 /// Default service unit name.
 pub const SERVICE_NAME: &str = "diorama";
 
@@ -628,11 +629,11 @@ impl std::error::Error for BackupIntegrityError {}
 ///
 /// Ensures:
 /// 1. Path exists, is a directory, and is not a symlink.
-/// 2. Required directories `pki` and `kine/db` exist and are non-empty.
+/// 2. Required directories `pki` and `datastore` exist and are non-empty.
 /// 3. The backup is private and its complete tree matches retained checksummed evidence.
 /// 4. No links or special entries are present, including intermediate directories.
 ///
-/// This verifies byte preservation, not original SQLite/PKI semantic health.
+/// This verifies the integrity of the copied files.
 pub fn validate_backup_integrity(backup: &Path) -> Result<(), BackupIntegrityError> {
     let meta = match backup.symlink_metadata() {
         Ok(m) => m,
@@ -1766,8 +1767,8 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         fs::create_dir_all(d.path().join("pki")).unwrap();
         fs::write(d.path().join("pki/ca.crt"), "CA").unwrap();
-        fs::create_dir_all(d.path().join("kine/db")).unwrap();
-        fs::write(d.path().join("kine/db/state.db"), "DB").unwrap();
+        fs::create_dir_all(d.path().join("datastore")).unwrap();
+        fs::write(d.path().join("datastore/snapshot.db"), "DB").unwrap();
         d
     }
 
@@ -1822,7 +1823,7 @@ mod tests {
         );
         assert_eq!(fs::read_to_string(backup.join("pki/ca.crt")).unwrap(), "CA");
         assert_eq!(
-            fs::read_to_string(backup.join("kine/db/state.db")).unwrap(),
+            fs::read_to_string(backup.join("datastore/snapshot.db")).unwrap(),
             "DB"
         );
         assert_eq!(

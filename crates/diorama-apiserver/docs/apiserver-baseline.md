@@ -29,17 +29,16 @@ diorama targets the official **Kubernetes v1.35.7** control plane baseline. The 
 
 ---
 
-## 2. Storage Architecture: etcd vs SQLite
+## 2. Storage Architecture
 
 ### User Invariant: etcd Revision Datastore
 Per system requirements and architectural decisions:
-- diorama uses a dedicated **etcd revision datastore engine** (`diorama-datastore`) rather than an embedded SQLite database.
+- Diorama uses `diorama-datastore`, an embedded store with etcd-style revisions.
 - Key properties:
   - Multi-version concurrency control (MVCC) with monotonic revision progression (`mod_revision`, `create_revision`).
   - Key-prefix listing and revision-filtered streaming watch notifications (`ADDED`, `MODIFIED`, `DELETED`).
   - WAL (Write-Ahead Log) durability and atomic snapshot checkpoints.
   - Consistent transactional operations (`Txn` / CAS updates).
-- In diorama, Kine was previously used to translate etcd gRPC calls to SQLite. In diorama, `diorama-datastore` provides the native etcd datastore engine, ensuring full Kubernetes storage readiness and eliminating SQLite translation overhead.
 
 ---
 
@@ -48,7 +47,6 @@ Per system requirements and architectural decisions:
 In accordance with **Deviation D09** and upstream PR `#166` (commit `35d1093`, KS-68):
 - **No Edge Memory Overrides**: Earlier K3s/diorama forks injected low-memory overrides (e.g. limiting cache sizes, forcing aggressive garbage collection). diorama strictly adheres to official Kubernetes defaults.
 - **Feature Gates**:
-  - Upstream diorama disabled `SizeBasedListCostEstimate` (`SizeBasedListCostEstimate=false`) to silence log warnings generated against early kine shims.
   - In diorama, feature gate configuration defaults to upstream Kubernetes v1.35.7 standards, while allowing explicit configuration overrides when required.
 - **NodeSetter & Admission**:
   - Upstream diorama implemented a custom admission plugin (`NodeSetter`) to force unassigned workloads to the single node.

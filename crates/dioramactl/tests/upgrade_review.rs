@@ -40,10 +40,14 @@ impl Runner for Recorded {
 
 fn data() -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
-    fs::create_dir_all(dir.path().join("kine/db")).unwrap();
+    fs::create_dir_all(dir.path().join("datastore/member/wal")).unwrap();
     fs::create_dir_all(dir.path().join("pki")).unwrap();
-    fs::write(dir.path().join("kine/db/state.db"), "old-db").unwrap();
-    fs::write(dir.path().join("kine/db/state.db-wal"), "old-wal").unwrap();
+    fs::write(dir.path().join("datastore/snapshot.db"), "old-db").unwrap();
+    fs::write(
+        dir.path().join("datastore/member/wal/00000001.wal"),
+        "old-wal",
+    )
+    .unwrap();
     fs::write(dir.path().join("pki/ca.key"), "old-key").unwrap();
     dir
 }
@@ -55,7 +59,7 @@ fn backups_capture_real_layout_are_private_and_never_reuse_a_timestamp() {
     let second = backup_state(dir.path(), None, "v1.2.0", 7).unwrap();
     assert_ne!(first, second);
     assert_eq!(
-        fs::read_to_string(first.join("kine/db/state.db-wal")).unwrap(),
+        fs::read_to_string(first.join("datastore/member/wal/00000001.wal")).unwrap(),
         "old-wal"
     );
     #[cfg(unix)]
@@ -70,8 +74,8 @@ fn backups_capture_real_layout_are_private_and_never_reuse_a_timestamp() {
 
 #[cfg(unix)]
 #[test]
-fn backup_refuses_symlinked_datastore_roots_and_ancestors() {
-    for relative in ["kine", "kine/db", "backups"] {
+fn backup_refuses_symlinked_datastore_paths_and_backup_root() {
+    for relative in ["datastore", "datastore/member/wal", "backups"] {
         let dir = data();
         let foreign = tempfile::tempdir().unwrap();
         let linked = dir.path().join(relative);
@@ -177,8 +181,12 @@ impl Runner for MutatingStart {
         self.calls.push(format!("{program} {}", args.join(" ")));
         if args.first().is_some_and(|arg| arg == "start") && self.first {
             self.first = false;
-            fs::write(self.data.join("kine/db/state.db"), "new-db")?;
-            fs::write(self.data.join("kine/db/new-file"), "new")?;
+            fs::write(self.data.join("datastore/snapshot.db"), "new-db")?;
+            fs::write(
+                self.data.join("datastore/member/wal/00000001.wal"),
+                "new-wal",
+            )?;
+            fs::write(self.data.join("datastore/new-file"), "new")?;
             fs::write(self.data.join("pki/ca.key"), "new-key")?;
             return Err(io::Error::other("startup failed after mutations"));
         }
@@ -225,14 +233,18 @@ fn host_rollback_restores_all_state_and_removes_migration_created_config() {
     assert_eq!(fs::read_to_string(binary).unwrap(), "old-binary");
     assert_eq!(fs::read_to_string(service).unwrap(), original);
     assert_eq!(
-        fs::read_to_string(dir.path().join("kine/db/state.db")).unwrap(),
+        fs::read_to_string(dir.path().join("datastore/snapshot.db")).unwrap(),
         "old-db"
+    );
+    assert_eq!(
+        fs::read_to_string(dir.path().join("datastore/member/wal/00000001.wal")).unwrap(),
+        "old-wal"
     );
     assert_eq!(
         fs::read_to_string(dir.path().join("pki/ca.key")).unwrap(),
         "old-key"
     );
-    assert!(!dir.path().join("kine/db/new-file").exists());
+    assert!(!dir.path().join("datastore/new-file").exists());
     assert!(!config.exists());
     assert_eq!(
         runner
@@ -258,11 +270,11 @@ impl TransitionBackend for BackupFailure {
     }
     fn stop(&mut self) -> io::Result<()> {
         self.calls.push("stop");
-        fs::write(self.data.join("kine/db/state.db"), "quiesced")
+        fs::write(self.data.join("datastore/snapshot.db"), "quiesced")
     }
     fn snapshot(&mut self, dir: &Path) -> io::Result<()> {
         assert_eq!(
-            fs::read_to_string(dir.join("kine/db/state.db"))?,
+            fs::read_to_string(dir.join("datastore/snapshot.db"))?,
             "quiesced"
         );
         self.calls.push("snapshot");
@@ -296,8 +308,8 @@ fn incomplete_snapshot_restarts_old_service_without_receipt_or_replacement() {
     for (relative, empty) in [
         ("pki", false),
         ("pki", true),
-        ("kine/db", false),
-        ("kine/db", true),
+        ("datastore", false),
+        ("datastore", true),
     ] {
         let dir = data();
         fs::remove_dir_all(dir.path().join(relative)).unwrap();
@@ -410,7 +422,7 @@ fn failed_committing_host_restore_retries_as_rollback_not_commit() {
     ));
     assert_eq!(fs::read(config).unwrap(), b"old-config");
     assert_eq!(
-        fs::read(dir.path().join("kine/db/state.db")).unwrap(),
+        fs::read(dir.path().join("datastore/snapshot.db")).unwrap(),
         b"old-db"
     );
     assert_eq!(fs::read(dir.path().join("pki/ca.key")).unwrap(), b"old-key");
@@ -732,9 +744,9 @@ fn interrupted_upgrade_recovery_restores_pre_upgrade_state_from_pending_receipt(
     // Create a valid backup
     let backup_dir = dir.path().join("backups/pre-upgrade-v1.2.0-1-valid");
     fs::create_dir_all(backup_dir.join("pki")).unwrap();
-    fs::create_dir_all(backup_dir.join("kine/db")).unwrap();
+    fs::create_dir_all(backup_dir.join("datastore")).unwrap();
     fs::write(backup_dir.join("pki/ca.key"), "old-key").unwrap();
-    fs::write(backup_dir.join("kine/db/state.db"), "old-db").unwrap();
+    fs::write(backup_dir.join("datastore/snapshot.db"), "old-db").unwrap();
     fs::write(backup_dir.join("diorama.bin"), "old-binary").unwrap();
     fs::write(backup_dir.join("service.unit"), original_service).unwrap();
     #[cfg(unix)]
@@ -753,7 +765,7 @@ fn interrupted_upgrade_recovery_restores_pre_upgrade_state_from_pending_receipt(
     .unwrap();
     fs::write(&config, "network:\n  nodeIP: 10.0.0.1\n").unwrap();
     fs::write(dir.path().join("pki/ca.key"), "dirty-key").unwrap();
-    fs::write(dir.path().join("kine/db/state.db"), "dirty-db").unwrap();
+    fs::write(dir.path().join("datastore/snapshot.db"), "dirty-db").unwrap();
 
     // Create .upgrade-pending receipt
     let pending_receipt = dir.path().join(".upgrade-pending");
@@ -807,7 +819,7 @@ fn interrupted_upgrade_recovery_restores_pre_upgrade_state_from_pending_receipt(
         "old-key"
     );
     assert_eq!(
-        fs::read_to_string(dir.path().join("kine/db/state.db")).unwrap(),
+        fs::read_to_string(dir.path().join("datastore/snapshot.db")).unwrap(),
         "old-db"
     );
     assert!(!config.exists(), "migration-created config was cleaned up");
@@ -869,7 +881,7 @@ fn interrupted_upgrade_recovery_refuses_corrupted_or_missing_backup_without_muta
     assert!(pending_receipt.exists());
     assert_eq!(fs::read_to_string(&binary).unwrap(), "current-binary");
 
-    // 2. Corrupted backup (missing kine/db state directory)
+    // 2. Corrupted backup (missing datastore state directory)
     let corrupt_backup = dir.path().join("backups/corrupt");
     fs::create_dir_all(corrupt_backup.join("pki")).unwrap();
     #[cfg(unix)]
@@ -878,7 +890,7 @@ fn interrupted_upgrade_recovery_refuses_corrupted_or_missing_backup_without_muta
         fs::set_permissions(&corrupt_backup, fs::Permissions::from_mode(0o700)).unwrap();
     }
     fs::write(corrupt_backup.join("pki/ca.crt"), "ca").unwrap();
-    // Missing kine/db directory
+    // Missing datastore directory
     assert!(matches!(
         validate_backup_integrity(&corrupt_backup),
         Err(BackupIntegrityError::MissingStateDirectory { .. })
@@ -936,7 +948,7 @@ fn recovery_prevalidation_rejects_changed_bytes_missing_artifacts_and_unsafe_ent
         seal_backup(&backup).unwrap();
         match defect {
             "database" => {
-                fs::write(backup.join("kine/db/state.db"), "corrupt nonempty DB").unwrap();
+                fs::write(backup.join("datastore/snapshot.db"), "corrupt nonempty DB").unwrap();
             },
             "key" => fs::write(backup.join("pki/ca.key"), "invalid nonempty key").unwrap(),
             "binary" => fs::remove_file(backup.join("diorama.bin")).unwrap(),
@@ -946,8 +958,12 @@ fn recovery_prevalidation_rejects_changed_bytes_missing_artifacts_and_unsafe_ent
             "nested-link" => std::os::unix::fs::symlink(&binary, backup.join("pki/link")).unwrap(),
             #[cfg(unix)]
             "intermediate-link" => {
-                fs::remove_dir_all(backup.join("kine")).unwrap();
-                std::os::unix::fs::symlink(dir.path().join("kine"), backup.join("kine")).unwrap();
+                fs::remove_dir_all(backup.join("datastore/member")).unwrap();
+                std::os::unix::fs::symlink(
+                    dir.path().join("datastore/member"),
+                    backup.join("datastore/member"),
+                )
+                .unwrap();
             },
             #[cfg(unix)]
             "permissions" => {
@@ -963,7 +979,7 @@ fn recovery_prevalidation_rejects_changed_bytes_missing_artifacts_and_unsafe_ent
         )
         .unwrap();
         fs::write(dir.path().join("pki/ca.key"), "live key").unwrap();
-        fs::write(dir.path().join("kine/db/state.db"), "live database").unwrap();
+        fs::write(dir.path().join("datastore/snapshot.db"), "live database").unwrap();
         assert!(
             recover_interrupted_upgrade(&mut backend, dir.path(), None, &mut Vec::new()).is_err(),
             "{defect}"
@@ -980,7 +996,7 @@ fn recovery_prevalidation_rejects_changed_bytes_missing_artifacts_and_unsafe_ent
             b"live key"
         );
         assert_eq!(
-            fs::read(dir.path().join("kine/db/state.db")).unwrap(),
+            fs::read(dir.path().join("datastore/snapshot.db")).unwrap(),
             b"live database"
         );
     }
@@ -1127,7 +1143,7 @@ fn fresh_container_recovery_reconstructs_rollback_and_retains_failed_commit_for_
         if phase == "dual-marker" {
             fs::hard_link(&receipt, dir.path().join(".upgrade-committing")).unwrap();
         }
-        fs::write(dir.path().join("kine/db/state.db"), "dirty").unwrap();
+        fs::write(dir.path().join("datastore/snapshot.db"), "dirty").unwrap();
         let mut engine = RecoveryEngine {
             containers: [
                 ("diorama".into(), ("example/diorama:v1.3.0".into(), true)),
@@ -1216,7 +1232,7 @@ fn fresh_container_recovery_reconstructs_rollback_and_retains_failed_commit_for_
             assert_eq!(fs::read(config).unwrap(), b"old-config");
             assert_eq!(engine.containers["diorama"], (spec.image, true));
             assert_eq!(
-                fs::read(dir.path().join("kine/db/state.db")).unwrap(),
+                fs::read(dir.path().join("datastore/snapshot.db")).unwrap(),
                 b"old-db"
             );
             assert!(!dir.path().join(".upgrade-pending").exists());
@@ -1226,7 +1242,7 @@ fn fresh_container_recovery_reconstructs_rollback_and_retains_failed_commit_for_
         ) {
             assert!(receipt.exists());
             assert_eq!(
-                fs::read(dir.path().join("kine/db/state.db")).unwrap(),
+                fs::read(dir.path().join("datastore/snapshot.db")).unwrap(),
                 b"dirty"
             );
             assert!(engine.containers.contains_key("diorama-pre-upgrade"));
@@ -1238,7 +1254,7 @@ fn fresh_container_recovery_reconstructs_rollback_and_retains_failed_commit_for_
             assert!(!receipt.exists());
             assert!(!engine.containers.contains_key("diorama-pre-upgrade"));
             assert_eq!(
-                fs::read(dir.path().join("kine/db/state.db")).unwrap(),
+                fs::read(dir.path().join("datastore/snapshot.db")).unwrap(),
                 b"dirty"
             );
             assert_eq!(
@@ -1266,7 +1282,7 @@ fn fresh_container_recovery_reconstructs_rollback_and_retains_failed_commit_for_
             assert_eq!(engine.containers["diorama"], (spec.image, true));
             assert!(!engine.containers.contains_key("diorama-pre-upgrade"));
             assert_eq!(
-                fs::read(dir.path().join("kine/db/state.db")).unwrap(),
+                fs::read(dir.path().join("datastore/snapshot.db")).unwrap(),
                 b"old-db"
             );
         }

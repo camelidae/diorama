@@ -4,7 +4,7 @@
 //!
 //! | Entry            | reset  | uninstall | uninstall `--purge` |
 //! | ---------------- | ------ | --------- | ------------------- |
-//! | `kine/db`        | remove | keep      | remove              |
+//! | `datastore`      | remove | keep      | remove              |
 //! | `kubelet`        | remove | keep      | remove              |
 //! | `containerd/root`, `containerd/state` | remove | keep | remove |
 //! | remaining `containerd` inputs | keep | keep | remove          |
@@ -26,11 +26,13 @@ use std::fs;
 use std::io::{self, BufRead, Write};
 use std::path::{Path, PathBuf};
 
+use diorama_config::DATASTORE_DIR;
+
 use crate::upgrade::{CONTAINER_SPEC_FILE, ContainerSpec, Runner};
 
 /// Disposable entries removed by reset and purge; ordinary uninstall retains data.
 pub const RUNTIME_STATE: [&str; 5] = [
-    "kine/db",
+    DATASTORE_DIR,
     "kubelet",
     "containerd/root",
     "containerd/state",
@@ -850,7 +852,7 @@ mod tests {
     fn tree() -> tempfile::TempDir {
         let d = tempfile::tempdir().unwrap();
         for n in [
-            "kine/db",
+            "datastore",
             "kubelet",
             "containerd/root",
             "containerd/state",
@@ -900,7 +902,7 @@ mod tests {
             [
                 "containerd/root",
                 "containerd/state",
-                "kine/db",
+                "datastore",
                 "kubelet",
                 "network"
             ]
@@ -946,7 +948,7 @@ mod tests {
                 "containerd",
                 "containerd/root",
                 "containerd/state",
-                "kine/db",
+                "datastore",
                 "kubelet",
                 "local-path-storage",
                 "network",
@@ -954,7 +956,7 @@ mod tests {
             ]
         );
         assert!(exists(d.path(), "pki") && exists(d.path(), "local-path-storage"));
-        assert!(exists(d.path(), "kine/db"));
+        assert!(exists(d.path(), "datastore"));
         assert!(h.log.contains(&"rm-service".to_string()) && !h.log.contains(&"start".to_string()));
     }
 
@@ -975,7 +977,7 @@ mod tests {
         )
         .unwrap();
         for gone in [
-            "kine/db",
+            "datastore",
             "pki",
             "local-path-storage",
             "backups",
@@ -1031,7 +1033,7 @@ mod tests {
             )
             .unwrap();
             assert!(r.declined && h.log.is_empty());
-            assert!(exists(d.path(), "kine/db"));
+            assert!(exists(d.path(), "datastore"));
         }
         let d = tree();
         let mut h = FakeHost::default();
@@ -1045,7 +1047,7 @@ mod tests {
             &mut Vec::new(),
         )
         .unwrap();
-        assert!(!r.declined && !exists(d.path(), "kine/db"));
+        assert!(!r.declined && !exists(d.path(), "datastore"));
     }
 
     #[test]
@@ -1065,7 +1067,7 @@ mod tests {
             &mut Vec::new(),
         );
         assert!(e.is_err());
-        assert!(exists(d.path(), "kine/db") && exists(d.path(), "kubelet/f"));
+        assert!(exists(d.path(), "datastore") && exists(d.path(), "kubelet/f"));
     }
 
     #[test]
@@ -1132,10 +1134,10 @@ mod tests {
                 .contains("another upgrade or cleanup owns")
         );
         assert_eq!(host.log, Vec::<String>::new());
-        assert!(exists(data.path(), "kine/db"));
+        assert!(exists(data.path(), "datastore"));
         drop(retained);
         reset_after_test_child_releases_lock(data.path()).unwrap();
-        assert!(!exists(data.path(), "kine/db"));
+        assert!(!exists(data.path(), "datastore"));
     }
 
     #[test]
@@ -1182,7 +1184,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(r.0, ["docker stop diorama", "docker rm diorama"]);
-        assert!(exists(d.path(), "pki") && exists(d.path(), "kine/db"));
+        assert!(exists(d.path(), "pki") && exists(d.path(), "datastore"));
         assert!(vol.path().exists());
     }
 
