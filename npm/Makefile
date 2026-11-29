@@ -32,13 +32,13 @@ help:
 		"  check            Run typecheck and test" \
 		"" \
 		"Build & release targets:" \
-		"  version          Sync VERSION across @diorama/cli and platform packages" \
-		"  build            Stage or compile diorama and dioramactl into packages/<arch>/bin" \
+		"  version          Sync VERSION across @ryd/cli and platform packages" \
+		"  build            Stage or compile ryd and rydctl into packages/<arch>/bin" \
 		"  build-dry-run    Preview binary staging/compilation plan without writing files" \
 		"  stage            Alias for build" \
 		"  pack             Verify staged binaries and create .tgz tarballs" \
 		"  pack-dry-run     Preview .tgz packaging plan" \
-		"  publish          Publish @diorama/{amd64,arm64,aarch64} and @diorama/cli to npm" \
+		"  publish          Publish @ryd/{amd64,arm64,aarch64} and @ryd/cli to npm" \
 		"  publish-dry-run  Preview npm publish commands and payloads (--dry-run)" \
 		"  clean            Remove staged binaries and .tgz archives"
 

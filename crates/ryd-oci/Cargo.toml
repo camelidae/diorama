@@ -1,0 +1,20 @@
+[package]
+name = "ryd-oci"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+ryd-cri = { version = "=0.1.0", path = "../ryd-cri" }
+ryd-supervisor = { version = "=0.1.0", path = "../ryd-supervisor" }
+oci-cri = { version = "=0.1.15", git = "https://github.com/heimsbru/oci-lib", rev = "1b1e979ae00e36f61cff05a861290508afbbfa8b", default-features = false }
+tokio = { version = "=1.54.1", features = ["macros", "sync", "time"] }
+
+[dev-dependencies]
+rydlet = { version = "=0.1.0", path = "../ryd-kubelet" }
+oci-cri = { version = "=0.1.15", git = "https://github.com/heimsbru/oci-lib", rev = "1b1e979ae00e36f61cff05a861290508afbbfa8b", default-features = false, features = ["test-support"] }
+tempfile = "=3.27.0"
+
+[lints]
+workspace = true

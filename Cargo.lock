@@ -1086,26 +1086,26 @@ dependencies = [
 ]
 
 [[package]]
-name = "diorama"
+name = "ryd"
 version = "0.1.0"
 dependencies = [
  "bytes",
- "diorama-apiserver",
- "diorama-config",
- "diorama-containerd",
- "diorama-controller",
- "diorama-cri",
- "diorama-datastore",
- "diorama-dns",
- "diorama-network",
- "diorama-oci",
- "diorama-pki",
- "diorama-platform",
- "diorama-portainer",
- "diorama-proxy",
- "diorama-storage",
- "diorama-supervisor",
- "dioramalet",
+ "ryd-apiserver",
+ "ryd-config",
+ "ryd-containerd",
+ "ryd-controller",
+ "ryd-cri",
+ "ryd-datastore",
+ "ryd-dns",
+ "ryd-network",
+ "ryd-oci",
+ "ryd-pki",
+ "ryd-platform",
+ "ryd-portainer",
+ "ryd-proxy",
+ "ryd-storage",
+ "ryd-supervisor",
+ "rydlet",
  "flate2",
  "http",
  "http-body-util",
@@ -1118,7 +1118,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "diorama-addon"
+name = "ryd-addon"
 version = "0.1.0"
 dependencies = [
  "k8s-openapi",
@@ -1129,14 +1129,14 @@ dependencies = [
 ]
 
 [[package]]
-name = "diorama-apiserver"
+name = "ryd-apiserver"
 version = "0.1.0"
 dependencies = [
  "async-trait",
  "bytes",
- "diorama-datastore",
- "diorama-pki",
- "diorama-supervisor",
+ "ryd-datastore",
+ "ryd-pki",
+ "ryd-supervisor",
  "futures-util",
  "http",
  "http-body-util",
@@ -1157,14 +1157,14 @@ dependencies = [
 ]
 
 [[package]]
-name = "diorama-artifact-analysis"
+name = "ryd-artifact-analysis"
 version = "0.1.0"
 
 [[package]]
-name = "diorama-assets"
+name = "ryd-assets"
 version = "0.1.0"
 dependencies = [
- "diorama-platform",
+ "ryd-platform",
  "flate2",
  "object 0.39.1",
  "rustix 1.1.6",
@@ -1175,7 +1175,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "diorama-config"
+name = "ryd-config"
 version = "0.1.0"
 dependencies = [
  "regex",
@@ -1186,7 +1186,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "diorama-conformance"
+name = "ryd-conformance"
 version = "0.1.0"
 dependencies = [
  "futures",
@@ -1201,15 +1201,15 @@ dependencies = [
 ]
 
 [[package]]
-name = "diorama-containerd"
+name = "ryd-containerd"
 version = "0.1.0"
 dependencies = [
- "diorama-assets",
- "diorama-config",
- "diorama-containerd-api",
- "diorama-cri",
- "diorama-platform",
- "diorama-supervisor",
+ "ryd-assets",
+ "ryd-config",
+ "ryd-containerd-api",
+ "ryd-cri",
+ "ryd-platform",
+ "ryd-supervisor",
  "hyper-util",
  "rustix 1.1.6",
  "serde",
@@ -1222,7 +1222,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "diorama-containerd-api"
+name = "ryd-containerd-api"
 version = "0.1.0"
 dependencies = [
  "prost",
@@ -1232,15 +1232,15 @@ dependencies = [
 ]
 
 [[package]]
-name = "diorama-controller"
+name = "ryd-controller"
 version = "0.1.0"
 dependencies = [
  "async-trait",
  "bytes",
- "diorama-apiserver",
- "diorama-datastore",
- "diorama-pki",
- "diorama-supervisor",
+ "ryd-apiserver",
+ "ryd-datastore",
+ "ryd-pki",
+ "ryd-supervisor",
  "http",
  "http-body-util",
  "hyper",
@@ -1254,10 +1254,10 @@ dependencies = [
 ]
 
 [[package]]
-name = "diorama-cri"
+name = "ryd-cri"
 version = "0.1.0"
 dependencies = [
- "diorama-supervisor",
+ "ryd-supervisor",
  "h2",
  "hyper-util",
  "prost",
@@ -1269,13 +1269,13 @@ dependencies = [
 ]
 
 [[package]]
-name = "diorama-dashboard"
+name = "ryd-dashboard"
 version = "0.1.0"
 dependencies = [
  "bytes",
- "diorama-apiserver",
- "diorama-datastore",
- "diorama-supervisor",
+ "ryd-apiserver",
+ "ryd-datastore",
+ "ryd-supervisor",
  "futures-util",
  "http",
  "http-body-util",
@@ -1291,12 +1291,12 @@ dependencies = [
 ]
 
 [[package]]
-name = "diorama-datastore"
+name = "ryd-datastore"
 version = "0.1.0"
 dependencies = [
  "bytes",
- "diorama-pki",
- "diorama-supervisor",
+ "ryd-pki",
+ "ryd-supervisor",
  "futures-util",
  "rustix 1.1.6",
  "rustls",
@@ -1310,13 +1310,13 @@ dependencies = [
 ]
 
 [[package]]
-name = "diorama-dev"
+name = "ryd-dev"
 version = "0.1.0"
 dependencies = [
- "diorama-addon",
- "diorama-assets",
- "diorama-platform",
- "dioramactl",
+ "ryd-addon",
+ "ryd-assets",
+ "ryd-platform",
+ "rydctl",
  "flate2",
  "regex",
  "rustix 1.1.6",
@@ -1331,14 +1331,14 @@ dependencies = [
 ]
 
 [[package]]
-name = "diorama-dns"
+name = "ryd-dns"
 version = "0.1.0"
 dependencies = [
  "async-trait",
- "diorama-apiserver",
- "diorama-datastore",
- "diorama-pki",
- "diorama-supervisor",
+ "ryd-apiserver",
+ "ryd-datastore",
+ "ryd-pki",
+ "ryd-supervisor",
  "k8s-openapi",
  "serde",
  "serde_json",
@@ -1349,7 +1349,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "diorama-network"
+name = "ryd-network"
 version = "0.1.0"
 dependencies = [
  "serde",
@@ -1360,19 +1360,19 @@ dependencies = [
 ]
 
 [[package]]
-name = "diorama-oci"
+name = "ryd-oci"
 version = "0.1.0"
 dependencies = [
- "diorama-cri",
- "diorama-supervisor",
- "dioramalet",
+ "ryd-cri",
+ "ryd-supervisor",
+ "rydlet",
  "oci-cri",
  "tempfile",
  "tokio",
 ]
 
 [[package]]
-name = "diorama-pki"
+name = "ryd-pki"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
@@ -1387,22 +1387,22 @@ dependencies = [
 ]
 
 [[package]]
-name = "diorama-platform"
+name = "ryd-platform"
 version = "0.1.0"
 dependencies = [
  "rustix 1.1.6",
 ]
 
 [[package]]
-name = "diorama-portainer"
+name = "ryd-portainer"
 version = "0.1.0"
 dependencies = [
- "diorama-apiserver",
- "diorama-config",
- "diorama-datastore",
- "diorama-pki",
- "diorama-platform",
- "diorama-supervisor",
+ "ryd-apiserver",
+ "ryd-config",
+ "ryd-datastore",
+ "ryd-pki",
+ "ryd-platform",
+ "ryd-supervisor",
  "k8s-openapi",
  "serde",
  "serde_json",
@@ -1413,15 +1413,15 @@ dependencies = [
 ]
 
 [[package]]
-name = "diorama-proxy"
+name = "ryd-proxy"
 version = "0.1.0"
 dependencies = [
  "async-trait",
- "diorama-apiserver",
- "diorama-datastore",
- "diorama-network",
- "diorama-pki",
- "diorama-supervisor",
+ "ryd-apiserver",
+ "ryd-datastore",
+ "ryd-network",
+ "ryd-pki",
+ "ryd-supervisor",
  "http",
  "serde",
  "serde_json",
@@ -1432,14 +1432,14 @@ dependencies = [
 ]
 
 [[package]]
-name = "diorama-storage"
+name = "ryd-storage"
 version = "0.1.0"
 dependencies = [
- "diorama-apiserver",
- "diorama-config",
- "diorama-datastore",
- "diorama-pki",
- "diorama-supervisor",
+ "ryd-apiserver",
+ "ryd-config",
+ "ryd-datastore",
+ "ryd-pki",
+ "ryd-supervisor",
  "k8s-openapi",
  "serde",
  "serde_json",
@@ -1450,7 +1450,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "diorama-supervisor"
+name = "ryd-supervisor"
 version = "0.1.0"
 dependencies = [
  "rustix 1.1.6",
@@ -1458,16 +1458,16 @@ dependencies = [
 ]
 
 [[package]]
-name = "dioramactl"
+name = "rydctl"
 version = "0.1.0"
 dependencies = [
- "diorama-assets",
- "diorama-config",
- "diorama-dashboard",
- "diorama-datastore",
- "diorama-pki",
- "diorama-platform",
- "diorama-supervisor",
+ "ryd-assets",
+ "ryd-config",
+ "ryd-dashboard",
+ "ryd-datastore",
+ "ryd-pki",
+ "ryd-platform",
+ "ryd-supervisor",
  "oci-cri",
  "rustix 1.1.6",
  "serde_json",
@@ -1478,18 +1478,18 @@ dependencies = [
 ]
 
 [[package]]
-name = "dioramalet"
+name = "rydlet"
 version = "0.1.0"
 dependencies = [
  "async-trait",
  "bytes",
- "diorama-apiserver",
- "diorama-config",
- "diorama-cri",
- "diorama-datastore",
- "diorama-network",
- "diorama-pki",
- "diorama-supervisor",
+ "ryd-apiserver",
+ "ryd-config",
+ "ryd-cri",
+ "ryd-datastore",
+ "ryd-network",
+ "ryd-pki",
+ "ryd-supervisor",
  "futures-util",
  "rustix 1.1.6",
  "serde",
@@ -3063,7 +3063,7 @@ dependencies = [
 [[package]]
 name = "oci-cri"
 version = "0.1.15"
-source = "git+https://github.com/camelidae/oci-lib?rev=1b1e979ae00e36f61cff05a861290508afbbfa8b#1b1e979ae00e36f61cff05a861290508afbbfa8b"
+source = "git+https://github.com/heimsbru/oci-lib?rev=1b1e979ae00e36f61cff05a861290508afbbfa8b#1b1e979ae00e36f61cff05a861290508afbbfa8b"
 dependencies = [
  "base64 0.23.1",
  "cc",
@@ -3109,7 +3109,7 @@ dependencies = [
 [[package]]
 name = "oci-util"
 version = "0.1.15"
-source = "git+https://github.com/camelidae/oci-lib?rev=1b1e979ae00e36f61cff05a861290508afbbfa8b#1b1e979ae00e36f61cff05a861290508afbbfa8b"
+source = "git+https://github.com/heimsbru/oci-lib?rev=1b1e979ae00e36f61cff05a861290508afbbfa8b#1b1e979ae00e36f61cff05a861290508afbbfa8b"
 dependencies = [
  "base64 0.23.1",
  "block2",

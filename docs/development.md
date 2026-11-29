@@ -10,35 +10,35 @@ Install Git, Make, and the Rust toolchain specified by
 are recorded in [Cargo.toml](../Cargo.toml) and [Cargo.lock](../Cargo.lock).
 
 ```sh
-git clone https://github.com/geoffsee/diorama.git
-cd diorama
+git clone https://github.com/heimsbru/ryd.git
+cd ryd
 make build
-./target/debug/diorama --help
-./target/debug/dioramactl --help
+./target/debug/ryd --help
+./target/debug/rydctl --help
 ```
 
 `make build` selects the LLVM backend for C dependency linking and builds both
 CLIs. The executable paths above assume the default Cargo target directory.
-The default workspace member is the `diorama` package; use `-p <package>` or
+The default workspace member is the `ryd` package; use `-p <package>` or
 `--workspace` when running Cargo commands for other crates.
 
 ## Inspect configuration
 
 ```sh
-./target/debug/diorama --print-config
+./target/debug/ryd --print-config
 ```
 
 This prints effective configuration without starting services. Settings take
 precedence in this order, from lowest to highest:
 
 1. Built-in defaults
-2. Configuration file, defaulting to `/etc/diorama/config.yaml`
-3. `DIORAMA_*` environment variables
+2. Configuration file, defaulting to `/etc/ryd/config.yaml`
+3. `RYD_*` environment variables
 4. Explicit command-line flags
 
 A missing configuration file is allowed. Printed configuration may contain
-credentials. See the [configuration reference](../crates/diorama-config/README.md)
-and [startup behavior](../crates/diorama-kube/README.md) for details.
+credentials. See the [configuration reference](../crates/ryd-config/README.md)
+and [startup behavior](../crates/ryd-kube/README.md) for details.
 
 ## Run a development image
 
@@ -60,18 +60,18 @@ Service routing still requires kube-proxy on a Linux node.
 
 ## macOS VM development build
 
-On macOS, `make macos-release` builds `dist/macos/diorama` and its companion
-`dist/macos/dioramactl`. The VM guest is embedded in `dioramactl`, and the two
+On macOS, `make macos-release` builds `dist/macos/ryd` and its companion
+`dist/macos/rydctl`. The VM guest is embedded in `rydctl`, and the two
 executables must remain side by side. Start the node with no arguments and check
 the VM prerequisites with:
 
 ```sh
-dist/macos/diorama
-dist/macos/dioramactl vm diagnose
+dist/macos/ryd
+dist/macos/rydctl vm diagnose
 ```
 
-The helper is supervised and shut down on a normal `diorama` exit. Force-killing
-`diorama` can leave the helper and VM running; a later start may launch another
+The helper is supervised and shut down on a normal `ryd` exit. Force-killing
+`ryd` can leave the helper and VM running; a later start may launch another
 guest while the earlier helper remains alive. This development runtime hosts the
 CRI guest, not the whole node. The guest configures bridge CNI in a quarter of
 its NAT IPv4 subnet, excluding the quarter containing its own address, and
@@ -103,7 +103,7 @@ in-cluster OCI registry automatically. Confirm it after the node is Ready:
 kubectl --kubeconfig=kubeconfig.yaml get pod,svc -n default oci-registry
 ```
 
-`dioramactl wasm deploy` pushes WASI components to that registry as
+`rydctl wasm deploy` pushes WASI components to that registry as
 `oci-registry:5000/...`. Rebuild and apply steps for standalone registry work
 live under [container/wasip3/oci-registry](../container/wasip3/oci-registry/README.md).
 
@@ -113,7 +113,7 @@ To stop and remove the container:
 make container-stop
 ```
 
-The `diorama-data` volume is retained. See [Multi-node development](multi-node.md)
+The `ryd-data` volume is retained. See [Multi-node development](multi-node.md)
 for the two-controller environment.
 
 ## Checks

@@ -54,7 +54,7 @@ jobs:
           cache-key: clippy
       - uses: $/.github/actions/setup-oci-cri
       - name: Enforce repository language policy
-        run: cargo run --locked -p diorama-dev --bin diorama-language-policy
+        run: cargo run --locked -p ryd-dev --bin ryd-language-policy
       - run: cargo lint
 
   test:
@@ -129,14 +129,14 @@ jobs:
         with:
           cache-key: build-candidate
       - name: Build ship binaries
-        run: cargo build --locked --profile dist -p diorama -p dioramactl
+        run: cargo build --locked --profile dist -p ryd -p rydctl
       - name: Upload binaries
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: pr-binaries
           path: |
-            target/dist/diorama
-            target/dist/dioramactl
+            target/dist/ryd
+            target/dist/rydctl
           if-no-files-found: error
           retention-days: 1
 
@@ -159,18 +159,18 @@ jobs:
       - name: Load the offline runtime and its bundled workload images
         working-directory: ${{ runner.temp }}
         run: |
-          bundle=diorama-v0.1.6-linux-amd64-container-offline.tar.gz
+          bundle=ryd-v0.1.6-linux-amd64-container-offline.tar.gz
           curl --fail --location --retry 3 --output "$bundle" \
-            "https://github.com/camelidae/diorama/releases/download/v0.1.6/$bundle"
+            "https://github.com/heimsbru/ryd/releases/download/v0.1.6/$bundle"
           echo "5947e7a9c9ac234e84da8a2fb605a738edcb7b6696ab9f67aeaf803856325051  $bundle" | sha256sum --check
-          tar -xzOf "$bundle" ./images/diorama.tar.gz | docker load
+          tar -xzOf "$bundle" ./images/ryd.tar.gz | docker load
       - name: Install the candidate node and shim over the offline runtime image
         run: |
           docker build -f container/wasip3/Dockerfile --target wasip3 -t activation-shim:ci .
           docker build -t activation-node:ci -f - node-binaries <<'DOCKERFILE'
-          FROM ghcr.io/geoffsee/diorama:v0.1.6
+          FROM ghcr.io/heimsbru/ryd:v0.1.6
           COPY --from=activation-shim:ci /out/containerd-shim-wasmtime-v1 /usr/local/bin/
-          COPY --chmod=755 diorama dioramactl /usr/local/bin/
+          COPY --chmod=755 ryd rydctl /usr/local/bin/
           DOCKERFILE
       - name: Exercise cold starts, streaming, draining and failed-start recovery
         working-directory: container/wasip3/scale-to-zero
@@ -183,5 +183,5 @@ jobs:
           cargo build --locked --release --target wasm32-wasip3 --target-dir target \
             --manifest-path tests/guest/Cargo.toml
           cargo run --locked --manifest-path ../fixtures/Cargo.toml -- e2e \
-            activation-node:ci target/x86_64-unknown-linux-musl/release/diorama-http-activation \
+            activation-node:ci target/x86_64-unknown-linux-musl/release/ryd-http-activation \
             target/wasm32-wasip3/release/activation_test_guest.wasm

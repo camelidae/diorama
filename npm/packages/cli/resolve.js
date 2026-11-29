@@ -22,16 +22,16 @@ const READ_ONLY_FLAGS = new Set([
 ]);
 
 /**
- * Mapping from `${process.platform}-${process.arch}` to candidate `@diorama/*` packages
+ * Mapping from `${process.platform}-${process.arch}` to candidate `@ryd/*` packages
  * and local workspace fallback directories under `npm/packages/`.
  */
 export const PLATFORM_PACKAGES = Object.freeze({
   "linux-x64": Object.freeze({
-    packages: Object.freeze(["@diorama/amd64"]),
+    packages: Object.freeze(["@ryd/amd64"]),
     dirs: Object.freeze(["amd64"]),
   }),
   "linux-arm64": Object.freeze({
-    packages: Object.freeze(["@diorama/arm64", "@diorama/aarch64"]),
+    packages: Object.freeze(["@ryd/arm64", "@ryd/aarch64"]),
     dirs: Object.freeze(["arm64", "aarch64"]),
   }),
 });
@@ -50,7 +50,7 @@ export function resolvePlatformPackages(
     PLATFORM_PACKAGES[/** @type {keyof typeof PLATFORM_PACKAGES} */ (key)];
   if (!entry) {
     throw new Error(
-      `Unsupported platform/architecture "${key}". @diorama/cli supports linux-x64 (@diorama/amd64) and linux-arm64 (@diorama/arm64, @diorama/aarch64).`,
+      `Unsupported platform/architecture "${key}". @ryd/cli supports linux-x64 (@ryd/amd64) and linux-arm64 (@ryd/arm64, @ryd/aarch64).`,
     );
   }
   return entry.packages;
@@ -171,10 +171,10 @@ export function verifyTrustedBinaryPath(
 }
 
 /**
- * Resolves the absolute path to a native binary (`diorama`, `dioramactl`, or `oci-cri`)
+ * Resolves the absolute path to a native binary (`ryd`, `rydctl`, or `oci-cri`)
  * from the installed platform-specific optional dependency or local workspace.
  *
- * @param {"diorama" | "dioramactl" | "oci-cri"} binaryName
+ * @param {"ryd" | "rydctl" | "oci-cri"} binaryName
  * @param {string} [platform]
  * @param {string} [arch]
  * @param {{ euid?: number }} [options]
@@ -187,8 +187,8 @@ export function resolveBinaryPath(
   options = undefined,
 ) {
   if (
-    binaryName !== "diorama" &&
-    binaryName !== "dioramactl" &&
+    binaryName !== "ryd" &&
+    binaryName !== "rydctl" &&
     binaryName !== "oci-cri"
   ) {
     throw new Error(`Unknown binary "${binaryName}"`);
@@ -199,7 +199,7 @@ export function resolveBinaryPath(
     PLATFORM_PACKAGES[/** @type {keyof typeof PLATFORM_PACKAGES} */ (key)];
   if (!entry) {
     throw new Error(
-      `Unsupported platform/architecture "${key}". @diorama/cli supports linux-x64 (@diorama/amd64) and linux-arm64 (@diorama/arm64, @diorama/aarch64).`,
+      `Unsupported platform/architecture "${key}". @ryd/cli supports linux-x64 (@ryd/amd64) and linux-arm64 (@ryd/arm64, @ryd/aarch64).`,
     );
   }
 
@@ -337,10 +337,10 @@ function resolveConfigPath(args = [], env = process.env) {
   }
   if (
     env &&
-    typeof env.DIORAMA_CONFIG === "string" &&
-    env.DIORAMA_CONFIG.trim().length > 0
+    typeof env.RYD_CONFIG === "string" &&
+    env.RYD_CONFIG.trim().length > 0
   ) {
-    return env.DIORAMA_CONFIG;
+    return env.RYD_CONFIG;
   }
   return null;
 }
@@ -413,7 +413,7 @@ export function hasExplicitRuntimeSelection(args = [], env = process.env) {
   }
   if (
     env &&
-    (env.DIORAMA_CONTAINER_RUNTIME || env.DIORAMA_CONTAINER_RUNTIME_ENDPOINT)
+    (env.RYD_CONTAINER_RUNTIME || env.RYD_CONTAINER_RUNTIME_ENDPOINT)
   ) {
     return true;
   }
@@ -421,12 +421,12 @@ export function hasExplicitRuntimeSelection(args = [], env = process.env) {
 }
 
 /**
- * Builds the environment for spawning a Diorama binary, defaulting
- * `DIORAMA_CONTAINER_RUNTIME_ENDPOINT` to `"unix:///run/oci-cri/oci-cri.sock"`
- * when launching `diorama` unless a read-only flag is passed or an explicit
+ * Builds the environment for spawning a Ryd binary, defaulting
+ * `RYD_CONTAINER_RUNTIME_ENDPOINT` to `"unix:///run/oci-cri/oci-cri.sock"`
+ * when launching `ryd` unless a read-only flag is passed or an explicit
  * runtime or endpoint is set via CLI flags, environment variables, or config file.
  *
- * @param {"diorama" | "dioramactl" | "oci-cri"} binaryName
+ * @param {"ryd" | "rydctl" | "oci-cri"} binaryName
  * @param {NodeJS.ProcessEnv} [baseEnv]
  * @param {string} [socketPath]
  * @param {readonly string[]} [args]
@@ -441,13 +441,13 @@ export function buildRuntimeEnv(
     : [],
 ) {
   if (
-    binaryName === "diorama" &&
+    binaryName === "ryd" &&
     !isReadOnlyInvocation(args) &&
     !hasExplicitRuntimeSelection(args, baseEnv)
   ) {
     return {
       ...baseEnv,
-      DIORAMA_CONTAINER_RUNTIME_ENDPOINT: `unix://${socketPath}`,
+      RYD_CONTAINER_RUNTIME_ENDPOINT: `unix://${socketPath}`,
     };
   }
   return baseEnv;
@@ -468,7 +468,7 @@ export function shouldSpawnOciCri(
   env = process.env,
   socketExists = false,
 ) {
-  if (binaryName !== "diorama") {
+  if (binaryName !== "ryd") {
     return false;
   }
   if (isReadOnlyInvocation(args)) {
@@ -482,22 +482,22 @@ export function shouldSpawnOciCri(
 
 /**
  * Spawns the resolved native binary with inherited stdio and exits with its status code.
- * When launching `diorama` without read-only flags or explicit runtime overrides,
+ * When launching `ryd` without read-only flags or explicit runtime overrides,
  * automatically starts the bundled `oci-cri` daemon on the CRI Unix socket.
  *
- * @param {"diorama" | "dioramactl" | "oci-cri"} binaryName
+ * @param {"ryd" | "rydctl" | "oci-cri"} binaryName
  * @param {readonly string[]} [args]
  * @returns {never}
  */
 export function runBinary(binaryName, args = process.argv.slice(2)) {
   const socketPath =
-    process.env.DIORAMA_OCI_CRI_SOCKET || DEFAULT_OCI_CRI_SOCKET;
+    process.env.RYD_OCI_CRI_SOCKET || DEFAULT_OCI_CRI_SOCKET;
 
   /** @type {import("node:child_process").ChildProcess | null} */
   let ociCriProc = null;
 
   if (
-    binaryName === "diorama" &&
+    binaryName === "ryd" &&
     !isReadOnlyInvocation(args) &&
     !hasExplicitRuntimeSelection(args, process.env)
   ) {
@@ -511,7 +511,7 @@ export function runBinary(binaryName, args = process.argv.slice(2)) {
         });
       }
     } catch {
-      // Proceed and let diorama report the CRI readiness diagnostic if needed
+      // Proceed and let ryd report the CRI readiness diagnostic if needed
     }
   }
 

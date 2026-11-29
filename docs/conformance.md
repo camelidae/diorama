@@ -533,6 +533,6 @@ its checklist; each requirement links to its official definition.
     Repeated names refer to separate upstream entries.
 [^status]: This is a requirements checklist, not a certification claim. A blank
     Notes cell means no assessment has been recorded. Results added to this
-    checklist must identify the diorama release or revision they describe.
+    checklist must identify the ryd release or revision they describe.
 
 [Back to documentation](../README.md#documentation)

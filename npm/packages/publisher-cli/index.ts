@@ -20,7 +20,7 @@ export type ArchName = "amd64" | "arm64" | "aarch64";
 
 export interface ArchTargetSpec {
   readonly arch: ArchName;
-  readonly packageName: `@diorama/${ArchName}`;
+  readonly packageName: `@ryd/${ArchName}`;
   readonly packageDir: string;
   readonly distSuffixes: readonly string[];
   readonly rustTargets: readonly string[];
@@ -34,7 +34,7 @@ export const OCI_LIB_VERSION = "v0.1.15";
 export const MAX_OCI_CRI_ARCHIVE_BYTES = 64 * 1024 * 1024;
 export const MAX_OCI_CRI_BINARY_BYTES = 128 * 1024 * 1024;
 export const ALLOWED_OCI_LIB_RELEASE_PREFIX =
-  "https://github.com/geoffsee/oci-lib/releases/download/";
+  "https://github.com/heimsbru/oci-lib/releases/download/";
 
 export interface OciCriReleaseSpec {
   readonly url: string;
@@ -65,11 +65,11 @@ export const OCI_CRI_RELEASES: Readonly<
   Record<"amd64" | "arm64", OciCriReleaseSpec>
 > = {
   amd64: {
-    url: `https://github.com/geoffsee/oci-lib/releases/download/${OCI_LIB_VERSION}/oci-cri-${OCI_LIB_VERSION}-x86_64-unknown-linux-gnu.tar.gz`,
+    url: `https://github.com/heimsbru/oci-lib/releases/download/${OCI_LIB_VERSION}/oci-cri-${OCI_LIB_VERSION}-x86_64-unknown-linux-gnu.tar.gz`,
     sha256: "f32f1e094046e5739aac91ad445b7c7e2ebdb376ebee2a7254d3d6c4941958b5",
   },
   arm64: {
-    url: `https://github.com/geoffsee/oci-lib/releases/download/${OCI_LIB_VERSION}/oci-cri-${OCI_LIB_VERSION}-aarch64-unknown-linux-gnu.tar.gz`,
+    url: `https://github.com/heimsbru/oci-lib/releases/download/${OCI_LIB_VERSION}/oci-cri-${OCI_LIB_VERSION}-aarch64-unknown-linux-gnu.tar.gz`,
     sha256: "789dcb034eef0e2a2e75f4c4cf6659894db112040050da157a9b11532c88979c",
   },
 };
@@ -77,7 +77,7 @@ export const OCI_CRI_RELEASES: Readonly<
 export const ARCH_TARGETS: Readonly<Record<ArchName, ArchTargetSpec>> = {
   amd64: {
     arch: "amd64",
-    packageName: "@diorama/amd64",
+    packageName: "@ryd/amd64",
     packageDir: join(NPM_ROOT, "packages", "amd64"),
     distSuffixes: ["amd64", "x86_64"],
     rustTargets: ["x86_64-unknown-linux-gnu", "x86_64-unknown-linux-musl"],
@@ -85,7 +85,7 @@ export const ARCH_TARGETS: Readonly<Record<ArchName, ArchTargetSpec>> = {
   },
   arm64: {
     arch: "arm64",
-    packageName: "@diorama/arm64",
+    packageName: "@ryd/arm64",
     packageDir: join(NPM_ROOT, "packages", "arm64"),
     distSuffixes: ["arm64", "aarch64"],
     rustTargets: ["aarch64-unknown-linux-gnu", "aarch64-unknown-linux-musl"],
@@ -93,7 +93,7 @@ export const ARCH_TARGETS: Readonly<Record<ArchName, ArchTargetSpec>> = {
   },
   aarch64: {
     arch: "aarch64",
-    packageName: "@diorama/aarch64",
+    packageName: "@ryd/aarch64",
     packageDir: join(NPM_ROOT, "packages", "aarch64"),
     distSuffixes: ["aarch64", "arm64"],
     rustTargets: ["aarch64-unknown-linux-gnu", "aarch64-unknown-linux-musl"],
@@ -101,7 +101,7 @@ export const ARCH_TARGETS: Readonly<Record<ArchName, ArchTargetSpec>> = {
   },
 };
 
-export const BINARIES = ["diorama", "dioramactl", "oci-cri"] as const;
+export const BINARIES = ["ryd", "rydctl", "oci-cri"] as const;
 export type BinaryName = (typeof BINARIES)[number];
 
 export function normalizeVersion(rawVersion: string): string {
@@ -174,7 +174,7 @@ export function syncWorkspaceVersion(
   const rootPkgJson = join(npmRoot, "package.json");
   if (dryRun) {
     console.log(
-      `[dry-run] update ${rootPkgJson} -> version "${version}" and optionalDependencies (@diorama/amd64, @diorama/arm64, @diorama/aarch64 = "${version}")`,
+      `[dry-run] update ${rootPkgJson} -> version "${version}" and optionalDependencies (@ryd/amd64, @ryd/arm64, @ryd/aarch64 = "${version}")`,
     );
   } else {
     updateJsonFile(rootPkgJson, (pkg) => {
@@ -473,7 +473,7 @@ function downloadAndVerifyOciCri(
     return `<downloaded:oci-cri-${ociCriArch}>`;
   }
 
-  const tempDir = mkdtempSync(join(tmpdir(), `diorama-oci-cri-${ociCriArch}-`));
+  const tempDir = mkdtempSync(join(tmpdir(), `ryd-oci-cri-${ociCriArch}-`));
   const archivePath = join(tempDir, `oci-cri-${ociCriArch}.tar.gz`);
   try {
     console.log(
@@ -564,9 +564,9 @@ export function stageBinaries(options: StageOptions): void {
             "--profile",
             options.profile,
             "-p",
-            "diorama",
+            "ryd",
             "-p",
-            "dioramactl",
+            "rydctl",
             "--target",
             rustTarget,
           ];
@@ -576,7 +576,7 @@ export function stageBinaries(options: StageOptions): void {
             );
           } else {
             console.log(
-              `Building diorama and dioramactl for ${rustTarget} (profile: ${options.profile})...`,
+              `Building ryd and rydctl for ${rustTarget} (profile: ${options.profile})...`,
             );
             runCommand("cargo", cargoArgs, REPO_ROOT);
           }
@@ -639,7 +639,7 @@ export function verifyPackageStaged(
     const binPath = join(pkgDir, "bin", binaryName);
     if (!isNonEmptyFile(binPath)) {
       throw new Error(
-        `Missing staged binary ${binPath} for @diorama/${arch}. Run "bun run packages/publisher-cli/index.ts build" first.`,
+        `Missing staged binary ${binPath} for @ryd/${arch}. Run "bun run packages/publisher-cli/index.ts build" first.`,
       );
     }
   }
@@ -672,7 +672,7 @@ function packPackages(
     if (dryRun) {
       console.log(`[dry-run] (cwd: ${NPM_ROOT}) bun pm pack`);
     } else {
-      console.log("Packing @diorama/cli...");
+      console.log("Packing @ryd/cli...");
       runCommand("bun", ["pm", "pack"], NPM_ROOT);
     }
   }
@@ -831,7 +831,7 @@ async function publishPackages(options: PublishOptions): Promise<void> {
 
     if (pkgVersion !== targetVersion) {
       throw new Error(
-        `Version mismatch: ${pkgJson.name} is ${pkgVersion}, but @diorama/cli is ${targetVersion}`,
+        `Version mismatch: ${pkgJson.name} is ${pkgVersion}, but @ryd/cli is ${targetVersion}`,
       );
     }
 
@@ -858,7 +858,7 @@ async function publishPackages(options: PublishOptions): Promise<void> {
           return `bin/${bin} (ready to stage from ${prebuilt}, ${(statSync(prebuilt).size / (1024 * 1024)).toFixed(2)} MB)`;
         }
         if (bin === "oci-cri") {
-          return `bin/${bin} (will download from geoffsee/oci-lib@${OCI_LIB_VERSION})`;
+          return `bin/${bin} (will download from heimsbru/oci-lib@${OCI_LIB_VERSION})`;
         }
         return `bin/${bin} (requires cargo build)`;
       });
@@ -890,14 +890,14 @@ async function publishPackages(options: PublishOptions): Promise<void> {
         "--dry-run",
       ];
       console.log(
-        `[dry-run] publish @diorama/cli@${targetVersion} -> (cwd: ${NPM_ROOT}) bun ${args.join(" ")}`,
+        `[dry-run] publish @ryd/cli@${targetVersion} -> (cwd: ${NPM_ROOT}) bun ${args.join(" ")}`,
       );
       console.log(
-        `          optionalDependencies: @diorama/amd64@${targetVersion}, @diorama/arm64@${targetVersion}, @diorama/aarch64@${targetVersion}`,
+        `          optionalDependencies: @ryd/amd64@${targetVersion}, @ryd/arm64@${targetVersion}, @ryd/aarch64@${targetVersion}`,
       );
     } else {
       await publishSinglePackage(
-        "@diorama/cli",
+        "@ryd/cli",
         targetVersion,
         NPM_ROOT,
         distTag,
@@ -924,23 +924,23 @@ function printHelp(): void {
   console.log(`Usage: bun run packages/publisher-cli/index.ts <command> [options]
 
 Commands:
-  version <semver>   Sync package.json versions across @diorama/cli and @diorama/{amd64,arm64,aarch64}
+  version <semver>   Sync package.json versions across @ryd/cli and @ryd/{amd64,arm64,aarch64}
   build              Stage release binaries and prebuilt oci-cri into packages/<arch>/bin
   stage              Alias for build (stages prebuilt release binaries when present)
   pack               Verify staged binaries and create .tgz tarballs via "bun pm pack"
-  publish            Publish @diorama/{amd64,arm64,aarch64} and @diorama/cli in dependency order
+  publish            Publish @ryd/{amd64,arm64,aarch64} and @ryd/cli in dependency order
 
 Options:
   --arch <name>      Target architecture: amd64 | arm64 | aarch64 | all (default: all)
-  --from-dir <dir>   Directory containing diorama-linux-<arch> & dioramactl-linux-<arch>
+  --from-dir <dir>   Directory containing ryd-linux-<arch> & rydctl-linux-<arch>
   --compile          Force compiling binaries with cargo even if prebuilt artifacts exist
   --profile <name>   Cargo profile when compiling (default: dist)
   --version <ver>    Sync workspace version before building/packing/publishing
   --tag <dist-tag>   npm dist-tag (default: "latest" for stable, "next" for prereleases)
   --otp <code>       One-time password for npm 2FA
   --dry-run          Print planned version edits, binary staging, and pack/publish commands without mutating or uploading
-  --skip-root        Only pack/publish platform package(s), skipping root @diorama/cli
-  --only-root        Only pack/publish root @diorama/cli
+  --skip-root        Only pack/publish platform package(s), skipping root @ryd/cli
+  --only-root        Only pack/publish root @ryd/cli
 `);
 }
 
@@ -974,7 +974,7 @@ export async function main(
       }
       const synced = syncWorkspaceVersion(targetVersion, NPM_ROOT, dryRun);
       if (!dryRun) {
-        console.log(`Updated @diorama/cli and platform packages to version ${synced}`);
+        console.log(`Updated @ryd/cli and platform packages to version ${synced}`);
       }
       break;
     }

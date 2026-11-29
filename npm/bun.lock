@@ -8,28 +8,28 @@
         "@types/bun": "latest",
       },
       "optionalDependencies": {
-        "@diorama/aarch64": "0.1.0",
-        "@diorama/amd64": "0.1.0",
-        "@diorama/arm64": "0.1.0",
+        "@ryd/aarch64": "0.1.0",
+        "@ryd/amd64": "0.1.0",
+        "@ryd/arm64": "0.1.0",
       },
       "peerDependencies": {
         "typescript": "^7",
       },
     },
     "packages/aarch64": {
-      "name": "@diorama/aarch64",
+      "name": "@ryd/aarch64",
       "version": "0.1.0",
     },
     "packages/amd64": {
-      "name": "@diorama/amd64",
+      "name": "@ryd/amd64",
       "version": "0.1.0",
     },
     "packages/arm64": {
-      "name": "@diorama/arm64",
+      "name": "@ryd/arm64",
       "version": "0.1.0",
     },
     "packages/publisher-cli": {
-      "name": "@diorama/publisher-cli",
+      "name": "@ryd/publisher-cli",
       "version": "0.1.0",
       "bin": {
         "publisher-cli": "./index.ts",
@@ -37,13 +37,13 @@
     },
   },
   "packages": {
-    "@diorama/aarch64": ["@diorama/aarch64@workspace:packages/aarch64"],
+    "@ryd/aarch64": ["@ryd/aarch64@workspace:packages/aarch64"],
 
-    "@diorama/amd64": ["@diorama/amd64@workspace:packages/amd64"],
+    "@ryd/amd64": ["@ryd/amd64@workspace:packages/amd64"],
 
-    "@diorama/arm64": ["@diorama/arm64@workspace:packages/arm64"],
+    "@ryd/arm64": ["@ryd/arm64@workspace:packages/arm64"],
 
-    "@diorama/publisher-cli": ["@diorama/publisher-cli@workspace:packages/publisher-cli"],
+    "@ryd/publisher-cli": ["@ryd/publisher-cli@workspace:packages/publisher-cli"],
 
     "@types/bun": ["@types/bun@1.4.4", "", { "dependencies": { "bun-types": "1.4.4" } }, "sha512-9wkRDXUXK124pEnAutE6n/l18j+i9GC5IAHK8TmX/2nlySETmky0OU6yL5U8pW1AoKh++AN9auDCr647BfurjQ=="],
 

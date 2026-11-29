@@ -1,0 +1,51 @@
+[package]
+name = "ryd"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+autotests = false
+
+[lints]
+workspace = true
+
+[features]
+oci-cri = ["dep:ryd-oci"]
+
+[dependencies]
+ryd-oci = { version = "=0.1.0", path = "../ryd-oci", optional = true }
+ryd-config = { version = "=0.1.0", path = "../ryd-config" }
+ryd-network = { version = "=0.1.0", path = "../ryd-network" }
+serde_json = "=1.0.151"
+flate2 = { version = "=1.1.10", default-features = false, features = ["rust_backend"] }
+ryd-platform = { version = "=0.1.0", path = "../ryd-platform" }
+ryd-supervisor = { version = "=0.1.0", path = "../ryd-supervisor" }
+bytes = "=1.12.1"
+http = "=1.5.0"
+http-body-util = "=0.1.5"
+hyper = { version = "=1.11.1", features = ["http1", "server"] }
+hyper-util = { version = "=0.1.21", features = ["tokio", "server", "http1"] }
+tokio = { version = "=1.54.1", features = ["rt", "rt-multi-thread", "sync", "time", "macros", "signal", "net", "io-util", "fs", "process"] }
+
+ryd-apiserver = { version = "=0.1.0", path = "../ryd-apiserver" }
+ryd-containerd = { version = "=0.1.0", path = "../ryd-containerd" }
+ryd-controller = { version = "=0.1.0", path = "../ryd-controller" }
+ryd-cri = { version = "=0.1.0", path = "../ryd-cri" }
+ryd-datastore = { version = "=0.1.0", path = "../ryd-datastore" }
+ryd-dns = { version = "=0.1.0", path = "../ryd-dns" }
+rydlet = { version = "=0.1.0", path = "../ryd-kubelet" }
+ryd-pki = { version = "=0.1.0", path = "../ryd-pki" }
+ryd-portainer = { version = "=0.1.0", path = "../ryd-portainer" }
+ryd-proxy = { version = "=0.1.0", path = "../ryd-proxy" }
+ryd-storage = { version = "=0.1.0", path = "../ryd-storage" }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+rustix = { version = "=1.1.6", features = ["fs", "mount"] }
+
+[dev-dependencies]
+tempfile = "=3.27.0"
+tokio = { version = "=1.54.1", features = ["test-util"] }
+
+[[test]]
+name = "suite"
+path = "tests/suite.rs"

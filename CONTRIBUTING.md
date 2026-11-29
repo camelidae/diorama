@@ -1,9 +1,9 @@
 # Contributing Guide
 
-Welcome! We are glad that you want to contribute to diorama.
+Welcome! We are glad that you want to contribute to ryd.
 
 If setup steps, docs, or automation do not work as described, please
-[open an issue](https://github.com/geoffsee/diorama/issues) and tell us what you expected.
+[open an issue](https://github.com/heimsbru/ryd/issues) and tell us what you expected.
 
 ## Ways to Contribute
 
@@ -12,14 +12,14 @@ We welcome:
 * Implementation and bug fixes in Rust crates
 * Compatibility fixtures and qualification evidence
 * Documentation and README improvements
-* CI, release, and repository tooling (`diorama-dev`, `.github/workflows`)
+* CI, release, and repository tooling (`ryd-dev`, `.github/workflows`)
 
-Not everything goes through a pull request. Use [GitHub issues](https://github.com/geoffsee/diorama/issues)
+Not everything goes through a pull request. Use [GitHub issues](https://github.com/heimsbru/ryd/issues)
 to discuss design, scope, and acceptance criteria before large changes.
 
 ## Find an Issue
 
-Browse [open issues](https://github.com/geoffsee/diorama/issues). Describe the behavior
+Browse [open issues](https://github.com/heimsbru/ryd/issues). Describe the behavior
 you intend to change and how you will validate it. Comment on an issue when you want to
 take it so work is not duplicated.
 
@@ -28,8 +28,8 @@ take it so work is not duplicated.
 Clone the repository and install the toolchain from [rust-toolchain.toml](rust-toolchain.toml).
 
 ```sh
-git clone https://github.com/geoffsee/diorama.git
-cd diorama
+git clone https://github.com/heimsbru/ryd.git
+cd ryd
 make build
 ```
 
@@ -37,13 +37,13 @@ Repository layout:
 
 | Path | Role |
 | --- | --- |
-| `crates/diorama-kube` | Node executable (`diorama` package) |
-| `crates/dioramactl` | Management CLI |
-| `crates/diorama-*` | Component libraries |
-| `crates/diorama-dev` | Maintenance binaries (policy, bundles, security) |
+| `crates/ryd-kube` | Node executable (`ryd` package) |
+| `crates/rydctl` | Management CLI |
+| `crates/ryd-*` | Component libraries |
+| `crates/ryd-dev` | Maintenance binaries (policy, bundles, security) |
 | `container/` | Runtime images and scripts |
 
-Maintenance binaries live in `diorama-dev` and stay outside the node runtime dependency graph.
+Maintenance binaries live in `ryd-dev` and stay outside the node runtime dependency graph.
 Preserve existing fixtures and independent evidence when changing behavior.
 
 ## Pull Request Checklist
@@ -62,12 +62,12 @@ cargo fmt-check
 cargo lint
 cargo test-ci
 cargo test --locked --workspace --doc --all-features
-cargo run --locked -p diorama-dev --bin diorama-language-policy
+cargo run --locked -p ryd-dev --bin ryd-language-policy
 cargo deny check
 ```
 
 [CI](.github/workflows/ci.yml) on the default branch also runs release-profile builds of
-`diorama` and `dioramactl`. [Security](.github/workflows/security.yml) and
+`ryd` and `rydctl`. [Security](.github/workflows/security.yml) and
 [code quality](.github/workflows/code_quality.yml) workflows add further gates.
 
 In your pull request, include:

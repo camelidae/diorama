@@ -1,20 +1,20 @@
 {
-  "name": "@diorama/cli",
+  "name": "@ryd/cli",
   "version": "0.1.0",
-  "description": "Single-node Kubernetes distribution CLI and daemon (diorama and dioramactl)",
+  "description": "Single-node Kubernetes distribution CLI and daemon (ryd and rydctl)",
   "license": "Apache-2.0",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/camelidae/diorama.git",
+    "url": "git+https://github.com/heimsbru/ryd.git",
     "directory": "npm"
   },
-  "homepage": "https://github.com/camelidae/diorama#readme",
+  "homepage": "https://github.com/heimsbru/ryd#readme",
   "bugs": {
-    "url": "https://github.com/camelidae/diorama/issues"
+    "url": "https://github.com/heimsbru/ryd/issues"
   },
   "keywords": [
-    "diorama",
-    "dioramactl",
+    "ryd",
+    "rydctl",
     "kubernetes",
     "k8s",
     "single-node",
@@ -33,8 +33,8 @@
     }
   },
   "bin": {
-    "diorama": "./packages/cli/bin/diorama.js",
-    "dioramactl": "./packages/cli/bin/dioramactl.js"
+    "ryd": "./packages/cli/bin/ryd.js",
+    "rydctl": "./packages/cli/bin/rydctl.js"
   },
   "files": [
     "README.md",
@@ -49,9 +49,9 @@
     "packages/publisher-cli"
   ],
   "optionalDependencies": {
-    "@diorama/amd64": "0.1.0",
-    "@diorama/arm64": "0.1.0",
-    "@diorama/aarch64": "0.1.0"
+    "@ryd/amd64": "0.1.0",
+    "@ryd/arm64": "0.1.0",
+    "@ryd/aarch64": "0.1.0"
   },
   "publishConfig": {
     "access": "public"

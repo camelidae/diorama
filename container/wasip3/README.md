@@ -1,12 +1,12 @@
 # WASI 0.3 runtime
 
 The development images bundle a separate `containerd-shim-wasmtime-v1` executable.
-Diorama continues to use containerd and forwards a Pod's RuntimeClass handler to
+Ryd continues to use containerd and forwards a Pod's RuntimeClass handler to
 CRI. Pods without a RuntimeClass continue to use the normal native runtime.
-Wasmtime is not linked into Diorama.
+Wasmtime is not linked into Ryd.
 
 Managed containerd configuration enables the handler only when the executable is
-installed. Diorama also registers the `wasmtime` RuntimeClass when a connected
+installed. Ryd also registers the `wasmtime` RuntimeClass when a connected
 CRI runtime advertises that handler. Use `runtimeClassName: wasmtime` for WASI 0.3 components.
 The shim calls `wasi:cli/run@0.3.x` for commands. For components exporting
 `wasi:http/handler@0.3.x`, it hosts HTTP/1.1 directly on the pod network. A
@@ -17,7 +17,7 @@ component exporting both interfaces runs as a command.
 Package the HTTP component with the same CLI and registry as a command:
 
 ```sh
-dioramactl wasm deploy wasi_http.wasm -o ./out --name wasi-http --kind deployment --port 8080
+rydctl wasm deploy wasi_http.wasm -o ./out --name wasi-http --kind deployment --port 8080
 kubectl get --raw /api/v1/namespaces/default/services/http:wasi-http:8080/proxy/
 ```
 
@@ -34,12 +34,12 @@ For request-driven startup and idle pod removal on a local node, see the
 ## Build
 
 Use the existing `container/dev-image.sh` or `make image-source` workflow.
-The first build compiles the shim in a Linux build stage; subsequent Diorama
+The first build compiles the shim in a Linux build stage; subsequent Ryd
 edits reuse that stage. No host Wasmtime or zwasm installation is needed.
 
 `build.sh` pins runwasi to `f1401719a3e981956ced9cd685abb2a49190bd1c` and applies
 `runwasi.patch`, including its Cargo.lock. The patch upgrades Wasmtime to 50.0.1
-and replaces the upstream adapter with Diorama's P3 command and HTTP hosting.
+and replaces the upstream adapter with Ryd's P3 command and HTTP hosting.
 The image builds the shim in Cargo's release profile so its embedded Wasmtime
 compiler can compile a guest packaged as `/app.wasm` faster during pod startup.
 
@@ -59,13 +59,13 @@ and live CRI tests. Use the rebuilt oci-cri guest release, not an older guest
 archive. The guest currently targets Apple Silicon (Linux arm64).
 
 The two adapters use the same pinned Wasmtime version and P3 command interface,
-but their hosting code is separate. No Wasmtime code is linked into Diorama or
+but their hosting code is separate. No Wasmtime code is linked into Ryd or
 oci-cri. The Runwasi shim itself uses Youki's libcontainer internally; that
 library is not used by the standalone oci-cri runner.
 
 ## Smoke test
 
-With a development container named `diorama` running and `KUBECONFIG` pointing at
+With a development container named `ryd` running and `KUBECONFIG` pointing at
 its API server, build a real P3 component and import a `wasip3/wasm32` OCI image:
 
 ```sh
@@ -73,8 +73,8 @@ rustup target add --toolchain nightly-2026-10-12 wasm32-wasip3
 rustc +nightly-2026-10-12 --edition=2024 --target wasm32-wasip3 -O \
   container/wasip3/probe.rs -o container/wasip3/probe.wasm
 cargo run --locked --manifest-path container/wasip3/fixtures/Cargo.toml -- image container/wasip3/probe.wasm container/wasip3/probe.tar
-podman cp container/wasip3/probe.tar diorama:/tmp/probe.tar
-podman exec diorama ctr --address /var/lib/diorama/containerd/state/containerd.sock \
+podman cp container/wasip3/probe.tar ryd:/tmp/probe.tar
+podman exec ryd ctr --address /var/lib/ryd/containerd/state/containerd.sock \
   --namespace k8s.io images import --all-platforms --no-unpack /tmp/probe.tar
 kubectl apply -f container/wasip3/probe.yaml
 kubectl wait --for=jsonpath='{.status.phase}'=Succeeded pod/p3-probe --timeout=120s
@@ -95,7 +95,7 @@ wrong-platform cache hits. This is a temporary downstream patch: the inspected
 stable releases did not provide the full behavior. Remove it only after the
 mixed-index tests pass against a supported upstream release.
 
-Diorama forwards the runtime handler on image requests and uses the immutable
+Ryd forwards the runtime handler on image requests and uses the immutable
 image ID returned by CRI during creation, so pulling the other platform under
 the same tag cannot change the selected workload. Native pods retain crun and
 the native platform; WASI images are never relabeled as Linux.
@@ -105,11 +105,11 @@ the native platform; WASI images are never relabeled as Linux.
 `container/wasip3/oci-registry` is an OCI Distribution `/v2/` server as a
 `wasi:cli/run` component (TCP + filesystem; no WIT, no custom host). When the CRI
 advertises `wasmtime`, cluster start embeds and bootstraps
-`localhost/diorama-oci-registry:dev` as Pod + Service automatically. Manual
+`localhost/ryd-oci-registry:dev` as Pod + Service automatically. Manual
 `kubectl apply -f oci-registry/oci-registry.yaml` is only for standalone/dev
 rebuilds. See `oci-registry/README.md`.
 
-The macOS guest pulls `oci-registry:5000/...` by mapping that name to the registry pod IP (NAT DNS does not see Service names). `dioramactl vm` enables insecure HTTP for `oci-registry` and private prefixes. `wasm deploy` defaults to a Job so an exiting command is Succeeded; use `--kind deployment` for a long-running server.
+The macOS guest pulls `oci-registry:5000/...` by mapping that name to the registry pod IP (NAT DNS does not see Service names). `rydctl vm` enables insecure HTTP for `oci-registry` and private prefixes. `wasm deploy` defaults to a Job so an exiting command is Succeeded; use `--kind deployment` for a long-running server.
 
 ```sh
 cd container/wasip3/oci-registry
@@ -183,25 +183,25 @@ tests.
 | P3 probe stdout + exit 7 | verified (live CRI + k8s) | verified under `qemu-x86_64-static` in a Debian arm64 test container (not bare-metal amd64) |
 | P1 core module rejection (`oci-wasip3`) | verified | verified (same qemu setup) |
 | `containerd-shim-wasmtime-v1` P1/P2 unit tests | covered in patched Runwasi sources | same sources; not re-run on macOS (shim depends on Linux-only crates) |
-| Full Diorama dev image + registry smoke suite | verified earlier | not re-run locally (Podman storage full pulling `linux/amd64` build images) |
+| Full Ryd dev image + registry smoke suite | verified earlier | not re-run locally (Podman storage full pulling `linux/amd64` build images) |
 
 Offline release installer layout and checksum verification use fixtures; a full
-`diorama-release-bundle` install against downloaded production bytes is still
+`ryd-release-bundle` install against downloaded production bytes is still
 worth running in CI or on a machine with spare Podman disk.
 
 ## Release coupling (unpublished)
 
-**Published** `geoffsee/oci-lib@v0.1.15` includes the WASI 0.3 runner and `wasmtime` handler.
+**Published** `heimsbru/oci-lib@v0.1.15` includes the WASI 0.3 runner and `wasmtime` handler.
 The guest runner, `wasmtime.toml`, and CRI handler plumbing live only on branch
 `feat/wasip3-runtime-plugin` in the oci-lib worktree until that branch is tagged.
 
 | Artifact / path | Needs WASI changes from oci-lib? | Notes |
 | --- | --- | --- |
-| Diorama `diorama-oci` git pin (`crates/diorama-oci/Cargo.toml`) | done on bump branch | `v0.1.15` / `9e2140c330e58d4249321b41ad2b2e98ebbc83e9` |
+| Ryd `ryd-oci` git pin (`crates/ryd-oci/Cargo.toml`) | done on bump branch | `v0.1.15` / `9e2140c330e58d4249321b41ad2b2e98ebbc83e9` |
 | npm `OCI_LIB_VERSION` / publisher downloads | done on bump branch | `v0.1.15` tarballs ship `oci-wasip3` and `wasmtime.toml` |
 | macOS BusyBox guest (`cargo xtask guest oci-cri`) | yes | Rebuild after oci-lib release; do not ship an older guest archive |
-| Linux npm bundles (`@diorama/*`) | yes for optional bundled `oci-cri` | Same new oci-lib release |
-| Diorama offline Linux bundles | no oci-lib crate dependency | `containerd-shim-wasmtime-v1`, `ctr`, patched containerd built from this repo’s `container/wasip3/` scripts |
+| Linux npm bundles (`@ryd/*`) | yes for optional bundled `oci-cri` | Same new oci-lib release |
+| Ryd offline Linux bundles | no oci-lib crate dependency | `containerd-shim-wasmtime-v1`, `ctr`, patched containerd built from this repo’s `container/wasip3/` scripts |
 | Runwasi / Wasmtime shim | self-contained | Pin + patch in `build.sh`; not a crates.io dependency |
 
 Do not add absolute-path `path =` dependencies in Cargo.toml for release; publish
@@ -222,4 +222,4 @@ The Linux containerd shim hosts P3 commands and HTTP handlers. The standalone
   tests. Do not drop the patch or relabel WASI images as `linux` to “use upstream.”
 - macOS guest targets Linux **arm64** only today.
 - Mixed OCI indices require `runtime_handler` on pull **and** create; clients must
-  use the immutable image id returned by CRI (Diorama kubelet does).
+  use the immutable image id returned by CRI (Ryd kubelet does).

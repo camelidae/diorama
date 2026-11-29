@@ -18,7 +18,7 @@ pub(super) const NS: &str = "http-activation";
 const CTR: &[&str] = &[
     "ctr",
     "-a",
-    "/var/lib/diorama/containerd/state/containerd.sock",
+    "/var/lib/ryd/containerd/state/containerd.sock",
     "-n",
     "k8s.io",
 ];
@@ -174,7 +174,7 @@ impl Node {
 
     fn connect_cluster(&self) -> Result<()> {
         let api = self.port_for("6443/tcp")?;
-        let config = "/var/lib/diorama/pki/admin.kubeconfig";
+        let config = "/var/lib/ryd/pki/admin.kubeconfig";
         wait_for("node kubeconfig", 120, || {
             Ok(Command::new(&self.engine)
                 .args(["exec", &self.name, "test", "-s", config])
@@ -280,7 +280,7 @@ impl Node {
     fn import_images(&self, binary: &Path, wasm: &Path) -> Result<()> {
         let dir = self.path("image");
         fs::create_dir(&dir)?;
-        let executable = dir.join("diorama-http-activation");
+        let executable = dir.join("ryd-http-activation");
         fs::copy(binary, &executable)?;
         fs::set_permissions(&executable, Permissions::from_mode(0o700))?;
         fs::write(
@@ -387,7 +387,7 @@ impl Node {
         let ca = self.path("ca.crt");
         output(
             Command::new(&self.engine)
-                .args(["cp", &format!("{}:/var/lib/diorama/pki/ca.crt", self.name)])
+                .args(["cp", &format!("{}:/var/lib/ryd/pki/ca.crt", self.name)])
                 .arg(&ca),
             None,
         )?;
@@ -420,7 +420,7 @@ impl Node {
             &["apply", "-f", "-"],
             Some(
                 &include_str!("../../../scale-to-zero/activation.yaml")
-                    .replace("localhost/diorama-http-activation:local", &self.image),
+                    .replace("localhost/ryd-http-activation:local", &self.image),
             ),
         )?;
         self.k(

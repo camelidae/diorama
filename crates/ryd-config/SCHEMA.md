@@ -1,0 +1,84 @@
+# Configuration setting descriptors
+
+`describe_settings()` returns `Vec<SettingDescriptor>` in lexical path order.
+Its JSON serialization matches the `config.Describe()` descriptor
+array used by the configuration API schema endpoint. This is a setting inventory,
+not a JSON Schema validation dialect. No endpoint or CLI command is implemented
+by this module. Each descriptor exposes `path`, `type`, `default`, optional
+`flag`/`envar`, `mutability`, and `secret` (omitted when false).
+
+`FIELDS` supplies membership, JSON type, secrecy and mutability;
+`INPUT_BINDINGS` supplies environment and deprecated flag names;
+`Config::default()` supplies values. Schema metadata `apiVersion` and `kind`
+is carried by the model and example, not counted among the 30 settings.
+A null default can still have type boolean, array or object. A secret default
+is always null, even though the desired model stores an empty string by default.
+`immutable` and `restart` describe baseline policy, not an implemented live-update
+mechanism. Component ownership remains in `FIELDS` rather than extending the
+baseline descriptor wire format.
+
+[The default example](examples/default-config.yaml) is exactly
+`render_effective_yaml(&Config::default())`. It describes the unresolved desired
+configuration: the empty socket path is derived later from the final state path,
+container mode remains automatic, and node name is discovered later. Omitted
+optional fields decode to their model defaults. Rendering arbitrary user
+configuration can include credentials; this default example contains none.
+
+The complete table below is checked against the public descriptors in tests.
+Update it and the example when intentionally changing model defaults or metadata;
+independent captured Go descriptors must also remain compatible or a deviation
+must be explicitly reviewed. No descriptor/default compatibility deviation is
+currently declared. The renderer's approved empty-path and Unicode-linebreak
+preservation policies are described in [LAYERING.md](LAYERING.md); neither changes
+this default example.
+
+<!-- settings:start -->
+| Setting | JSON type | Default | Legacy flag | Environment | Mutability | Secret |
+| --- | --- | --- | --- | --- | --- | --- |
+| `api.enabled` | boolean | `false` | — | RYD_API_ENABLED | restart | false |
+| `api.socketPath` | string | `""` | — | RYD_API_SOCKET_PATH | restart | false |
+| `d2k.enabled` | boolean | `false` | d2k | RYD_D2K | restart | false |
+| `d2k.namespace` | string | `"d2k"` | d2k-namespace | RYD_D2K_NAMESPACE | restart | false |
+| `kubernetes.apiServer.extraSANs` | array | `null` | apiserver-extra-sans | RYD_APISERVER_EXTRA_SANS | restart | false |
+| `kubernetes.apiServer.startupTimeoutSeconds` | integer | `600` | startup-timeout | RYD_STARTUP_TIMEOUT | restart | false |
+| `kubernetes.kubelet.cpuManager.policy` | string | `"none"` | cpu-manager-policy | RYD_CPU_MANAGER_POLICY | restart | false |
+| `kubernetes.kubelet.cpuManager.policyOptions` | object | `null` | cpu-manager-policy-options | RYD_CPU_MANAGER_POLICY_OPTIONS | restart | false |
+| `kubernetes.kubelet.cpuManager.reservedCPUs` | string | `""` | reserved-cpus | RYD_RESERVED_CPUS | restart | false |
+| `kubernetes.kubelet.systemReserved` | object | `null` | system-reserved | RYD_SYSTEM_RESERVED | restart | false |
+| `kubernetes.nodeName` | string | `""` | — | RYD_NODE_NAME | restart | false |
+| `logging.debug` | boolean | `false` | debug | RYD_DEBUG | restart | false |
+| `logging.pprof` | boolean | `false` | pprof-server | RYD_PPROF_SERVER | restart | false |
+| `metrics.bindAddress` | string | `"127.0.0.1:9105"` | metrics-bind-address | RYD_METRICS_BIND_ADDRESS | restart | false |
+| `metrics.enabled` | boolean | `false` | metrics-server | RYD_METRICS_SERVER | restart | false |
+| `network.disableIPv6` | boolean | `false` | disable-ipv6 | RYD_DISABLE_IPV6 | restart | false |
+| `network.loadBalancer.enabled` | boolean | `true` | load-balancer | RYD_LOAD_BALANCER | restart | false |
+| `network.loadBalancer.ip` | string | `""` | load-balancer-ip | RYD_LOAD_BALANCER_IP | restart | false |
+| `network.mtu` | integer | `0` | mtu | RYD_MTU | restart | false |
+| `network.nodeIP` | string | `""` | node-ip | RYD_NODE_IP | restart | false |
+| `path` | string | `"/var/lib/ryd"` | path | RYD_PATH | immutable | false |
+| `portainer.async` | boolean | `false` | portainer-edge-async | RYD_PORTAINER_EDGE_ASYNC | restart | false |
+| `portainer.edgeID` | string | `""` | portainer-edge-id | RYD_PORTAINER_EDGE_ID | restart | false |
+| `portainer.edgeKey` | string | `null` | portainer-edge-key | RYD_PORTAINER_EDGE_KEY | restart | true |
+| `portainer.image` | string | `"docker.io/portainer/agent:lts"` | portainer-edge-image | RYD_PORTAINER_EDGE_IMAGE | restart | false |
+| `runtime.backend` | string | `""` | container-runtime | RYD_CONTAINER_RUNTIME | restart | false |
+| `runtime.containerMode` | boolean | `null` | container-mode | RYD_CONTAINER_MODE | restart | false |
+| `runtime.endpoint` | string | `""` | container-runtime-endpoint | RYD_CONTAINER_RUNTIME_ENDPOINT | restart | false |
+| `storage.dbWALRepair` | boolean | `false` | db-wal-repair | RYD_DB_WAL_REPAIR | restart | false |
+| `storage.localPath.enabled` | boolean | `true` | local-storage | RYD_LOCAL_STORAGE | restart | false |
+| `storage.localPath.sharedPath` | string | `""` | local-storage-shared-path | RYD_LOCAL_STORAGE_SHARED_PATH | restart | false |
+<!-- settings:end -->
+
+The independent oracle is `tests/fixtures/bindings-reference.json`, extracted from
+`tools/parity/fixtures/config-api/configapi.json`, with its source hash recorded
+in the fixture. It captures actual baseline Go descriptor output at revision
+`2ef1c4787989f11f868f81bb84ae2afd4a49a81d`. The test compares the entire serialized
+array, including null defaults, omitted optional metadata and sorted order.
+Other tests ensure every inventory entry has a model leaf and input binding,
+and that the checked-in example decodes to the complete default model and renders
+back byte-for-byte. These checks require no host discovery or running cluster.
+
+`runtime.backend` is a ryd extension: empty or `auto` preserves automatic
+runtime selection; `containerd` and `oci-cri` explicitly select a managed runtime.
+Managed selections conflict with `runtime.endpoint`. On Linux, `oci-cri` requires a
+build with the `oci-cri` feature; the local macOS release build starts its bundled
+guest through the companion `rydctl` executable.

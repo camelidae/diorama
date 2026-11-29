@@ -33,7 +33,7 @@ describe("Issue #566: Read-only CLI startup ordering contract & oci-cri bypass",
     });
 
     test("recognizes read-only flags mixed with preceding or following options", () => {
-      expect(isReadOnlyInvocation(["--config", "diorama.yaml", "--version"])).toBe(true);
+      expect(isReadOnlyInvocation(["--config", "ryd.yaml", "--version"])).toBe(true);
       expect(isReadOnlyInvocation(["-v", "--log-level=debug"])).toBe(true);
       expect(isReadOnlyInvocation(["--node-name=worker-1", "-V"])).toBe(true);
       expect(isReadOnlyInvocation(["--help", "--all"])).toBe(true);
@@ -64,7 +64,7 @@ describe("Issue #566: Read-only CLI startup ordering contract & oci-cri bypass",
     test("returns false for non-read-only invocations", () => {
       expect(isReadOnlyInvocation([])).toBe(false);
       expect(isReadOnlyInvocation(["serve"])).toBe(false);
-      expect(isReadOnlyInvocation(["--config", "/etc/diorama/config.yaml"])).toBe(false);
+      expect(isReadOnlyInvocation(["--config", "/etc/ryd/config.yaml"])).toBe(false);
       expect(isReadOnlyInvocation(["--container-runtime=containerd"])).toBe(false);
     });
   });
@@ -97,24 +97,24 @@ describe("Issue #566: Read-only CLI startup ordering contract & oci-cri bypass",
       ).toBe(false);
     });
 
-    test("detects DIORAMA_CONTAINER_RUNTIME and DIORAMA_CONTAINER_RUNTIME_ENDPOINT environment variables", () => {
-      expect(hasExplicitRuntimeSelection([], { DIORAMA_CONTAINER_RUNTIME: "containerd" })).toBe(true);
+    test("detects RYD_CONTAINER_RUNTIME and RYD_CONTAINER_RUNTIME_ENDPOINT environment variables", () => {
+      expect(hasExplicitRuntimeSelection([], { RYD_CONTAINER_RUNTIME: "containerd" })).toBe(true);
       expect(
         hasExplicitRuntimeSelection([], {
-          DIORAMA_CONTAINER_RUNTIME_ENDPOINT: "unix:///run/crio/crio.sock",
+          RYD_CONTAINER_RUNTIME_ENDPOINT: "unix:///run/crio/crio.sock",
         }),
       ).toBe(true);
       expect(hasExplicitRuntimeSelection([], {})).toBe(false);
     });
 
-    test("detects runtime configuration in config file specified via --config, -c, or DIORAMA_CONFIG", () => {
-      const tempDir = mkdtempSync(join(tmpdir(), "diorama-test-cfg-"));
+    test("detects runtime configuration in config file specified via --config, -c, or RYD_CONFIG", () => {
+      const tempDir = mkdtempSync(join(tmpdir(), "ryd-test-cfg-"));
       try {
         const yamlConfigPath = join(tempDir, "config.yaml");
         writeFileSync(
           yamlConfigPath,
           [
-            "apiVersion: diorama.io/v1alpha1",
+            "apiVersion: ryd.io/v1alpha1",
             "kind: Config",
             "runtime:",
             "  endpoint: unix:///run/containerd/containerd.sock",
@@ -129,14 +129,14 @@ describe("Issue #566: Read-only CLI startup ordering contract & oci-cri bypass",
         expect(hasExplicitRuntimeSelection(["-c", yamlConfigPath], {})).toBe(true);
         expect(hasExplicitRuntimeSelection([`-c=${yamlConfigPath}`], {})).toBe(true);
 
-        // Specified via DIORAMA_CONFIG env var
-        expect(hasExplicitRuntimeSelection([], { DIORAMA_CONFIG: yamlConfigPath })).toBe(true);
+        // Specified via RYD_CONFIG env var
+        expect(hasExplicitRuntimeSelection([], { RYD_CONFIG: yamlConfigPath })).toBe(true);
 
         // Config file with runtime.backend
         const backendConfigPath = join(tempDir, "backend.yaml");
         writeFileSync(
           backendConfigPath,
-          ["apiVersion: diorama.io/v1alpha1", "runtime:", "  backend: containerd"].join("\n"),
+          ["apiVersion: ryd.io/v1alpha1", "runtime:", "  backend: containerd"].join("\n"),
         );
         expect(hasExplicitRuntimeSelection(["--config", backendConfigPath], {})).toBe(true);
 
@@ -165,13 +165,13 @@ describe("Issue #566: Read-only CLI startup ordering contract & oci-cri bypass",
         const emptyConfigPath = join(tempDir, "empty.yaml");
         writeFileSync(
           emptyConfigPath,
-          ["apiVersion: diorama.io/v1alpha1", "runtime:", "  endpoint: ''"].join("\n"),
+          ["apiVersion: ryd.io/v1alpha1", "runtime:", "  endpoint: ''"].join("\n"),
         );
         expect(hasExplicitRuntimeSelection(["--config", emptyConfigPath], {})).toBe(false);
 
         // Config file without runtime section
         const noRuntimePath = join(tempDir, "noruntime.yaml");
-        writeFileSync(noRuntimePath, "apiVersion: diorama.io/v1alpha1\nkind: Config\n");
+        writeFileSync(noRuntimePath, "apiVersion: ryd.io/v1alpha1\nkind: Config\n");
         expect(hasExplicitRuntimeSelection(["--config", noRuntimePath], {})).toBe(false);
 
         // Non-existent config file does not crash and returns false
@@ -184,61 +184,61 @@ describe("Issue #566: Read-only CLI startup ordering contract & oci-cri bypass",
   });
 
   describe("buildRuntimeEnv", () => {
-    test("does not inject DIORAMA_CONTAINER_RUNTIME_ENDPOINT for non-diorama binaries", () => {
-      expect(buildRuntimeEnv("dioramactl", {}).DIORAMA_CONTAINER_RUNTIME_ENDPOINT).toBeUndefined();
-      expect(buildRuntimeEnv("oci-cri", {}).DIORAMA_CONTAINER_RUNTIME_ENDPOINT).toBeUndefined();
+    test("does not inject RYD_CONTAINER_RUNTIME_ENDPOINT for non-ryd binaries", () => {
+      expect(buildRuntimeEnv("rydctl", {}).RYD_CONTAINER_RUNTIME_ENDPOINT).toBeUndefined();
+      expect(buildRuntimeEnv("oci-cri", {}).RYD_CONTAINER_RUNTIME_ENDPOINT).toBeUndefined();
     });
 
-    test("defaults DIORAMA_CONTAINER_RUNTIME_ENDPOINT when launching diorama without overrides or read-only flags", () => {
-      const env = buildRuntimeEnv("diorama", {}, DEFAULT_OCI_CRI_SOCKET, []);
-      expect(env.DIORAMA_CONTAINER_RUNTIME_ENDPOINT).toBe(`unix://${DEFAULT_OCI_CRI_SOCKET}`);
+    test("defaults RYD_CONTAINER_RUNTIME_ENDPOINT when launching ryd without overrides or read-only flags", () => {
+      const env = buildRuntimeEnv("ryd", {}, DEFAULT_OCI_CRI_SOCKET, []);
+      expect(env.RYD_CONTAINER_RUNTIME_ENDPOINT).toBe(`unix://${DEFAULT_OCI_CRI_SOCKET}`);
     });
 
-    test("does NOT inject default DIORAMA_CONTAINER_RUNTIME_ENDPOINT on read-only invocations", () => {
+    test("does NOT inject default RYD_CONTAINER_RUNTIME_ENDPOINT on read-only invocations", () => {
       for (const flag of READ_ONLY_FLAGS) {
-        const env = buildRuntimeEnv("diorama", {}, DEFAULT_OCI_CRI_SOCKET, [flag]);
-        expect(env.DIORAMA_CONTAINER_RUNTIME_ENDPOINT).toBeUndefined();
+        const env = buildRuntimeEnv("ryd", {}, DEFAULT_OCI_CRI_SOCKET, [flag]);
+        expect(env.RYD_CONTAINER_RUNTIME_ENDPOINT).toBeUndefined();
       }
     });
 
-    test("does NOT inject default DIORAMA_CONTAINER_RUNTIME_ENDPOINT when explicit CLI runtime flag is present", () => {
-      const envFlag = buildRuntimeEnv("diorama", {}, DEFAULT_OCI_CRI_SOCKET, [
+    test("does NOT inject default RYD_CONTAINER_RUNTIME_ENDPOINT when explicit CLI runtime flag is present", () => {
+      const envFlag = buildRuntimeEnv("ryd", {}, DEFAULT_OCI_CRI_SOCKET, [
         "--container-runtime=containerd",
       ]);
-      expect(envFlag.DIORAMA_CONTAINER_RUNTIME_ENDPOINT).toBeUndefined();
+      expect(envFlag.RYD_CONTAINER_RUNTIME_ENDPOINT).toBeUndefined();
 
-      const envEndpoint = buildRuntimeEnv("diorama", {}, DEFAULT_OCI_CRI_SOCKET, [
+      const envEndpoint = buildRuntimeEnv("ryd", {}, DEFAULT_OCI_CRI_SOCKET, [
         "--container-runtime-endpoint=unix:///run/custom.sock",
       ]);
-      expect(envEndpoint.DIORAMA_CONTAINER_RUNTIME_ENDPOINT).toBeUndefined();
+      expect(envEndpoint.RYD_CONTAINER_RUNTIME_ENDPOINT).toBeUndefined();
     });
 
-    test("does NOT inject default DIORAMA_CONTAINER_RUNTIME_ENDPOINT when explicit env var is present", () => {
+    test("does NOT inject default RYD_CONTAINER_RUNTIME_ENDPOINT when explicit env var is present", () => {
       const envRuntime = buildRuntimeEnv(
-        "diorama",
-        { DIORAMA_CONTAINER_RUNTIME: "containerd" },
+        "ryd",
+        { RYD_CONTAINER_RUNTIME: "containerd" },
         DEFAULT_OCI_CRI_SOCKET,
         [],
       );
-      expect(envRuntime.DIORAMA_CONTAINER_RUNTIME_ENDPOINT).toBeUndefined();
+      expect(envRuntime.RYD_CONTAINER_RUNTIME_ENDPOINT).toBeUndefined();
 
       const envCustom = buildRuntimeEnv(
-        "diorama",
-        { DIORAMA_CONTAINER_RUNTIME_ENDPOINT: "unix:///run/custom.sock" },
+        "ryd",
+        { RYD_CONTAINER_RUNTIME_ENDPOINT: "unix:///run/custom.sock" },
         DEFAULT_OCI_CRI_SOCKET,
         [],
       );
-      expect(envCustom.DIORAMA_CONTAINER_RUNTIME_ENDPOINT).toBe("unix:///run/custom.sock");
+      expect(envCustom.RYD_CONTAINER_RUNTIME_ENDPOINT).toBe("unix:///run/custom.sock");
     });
 
-    test("does NOT inject default DIORAMA_CONTAINER_RUNTIME_ENDPOINT when config file specifies runtime", () => {
-      const tempDir = mkdtempSync(join(tmpdir(), "diorama-build-env-"));
+    test("does NOT inject default RYD_CONTAINER_RUNTIME_ENDPOINT when config file specifies runtime", () => {
+      const tempDir = mkdtempSync(join(tmpdir(), "ryd-build-env-"));
       try {
         const cfgPath = join(tempDir, "config.yaml");
         writeFileSync(cfgPath, "runtime:\n  endpoint: unix:///run/custom.sock\n");
 
-        const env = buildRuntimeEnv("diorama", {}, DEFAULT_OCI_CRI_SOCKET, ["--config", cfgPath]);
-        expect(env.DIORAMA_CONTAINER_RUNTIME_ENDPOINT).toBeUndefined();
+        const env = buildRuntimeEnv("ryd", {}, DEFAULT_OCI_CRI_SOCKET, ["--config", cfgPath]);
+        expect(env.RYD_CONTAINER_RUNTIME_ENDPOINT).toBeUndefined();
       } finally {
         rmSync(tempDir, { recursive: true, force: true });
       }
@@ -246,26 +246,26 @@ describe("Issue #566: Read-only CLI startup ordering contract & oci-cri bypass",
   });
 
   describe("shouldSpawnOciCri", () => {
-    test("returns true only for diorama without read-only flags, overrides, or existing socket", () => {
-      expect(shouldSpawnOciCri("diorama", [], {}, false)).toBe(true);
-      expect(shouldSpawnOciCri("diorama", [], {}, true)).toBe(false);
-      expect(shouldSpawnOciCri("dioramactl", [], {}, false)).toBe(false);
+    test("returns true only for ryd without read-only flags, overrides, or existing socket", () => {
+      expect(shouldSpawnOciCri("ryd", [], {}, false)).toBe(true);
+      expect(shouldSpawnOciCri("ryd", [], {}, true)).toBe(false);
+      expect(shouldSpawnOciCri("rydctl", [], {}, false)).toBe(false);
       expect(shouldSpawnOciCri("oci-cri", [], {}, false)).toBe(false);
     });
 
     test("returns false for all read-only invocations", () => {
       for (const flag of READ_ONLY_FLAGS) {
-        expect(shouldSpawnOciCri("diorama", [flag], {}, false)).toBe(false);
+        expect(shouldSpawnOciCri("ryd", [flag], {}, false)).toBe(false);
       }
     });
 
     test("returns false when explicit CLI runtime flags are present", () => {
-      expect(shouldSpawnOciCri("diorama", ["--container-runtime=containerd"], {}, false)).toBe(
+      expect(shouldSpawnOciCri("ryd", ["--container-runtime=containerd"], {}, false)).toBe(
         false,
       );
       expect(
         shouldSpawnOciCri(
-          "diorama",
+          "ryd",
           ["--container-runtime-endpoint=unix:///run/crio.sock"],
           {},
           false,
@@ -273,29 +273,29 @@ describe("Issue #566: Read-only CLI startup ordering contract & oci-cri bypass",
       ).toBe(false);
     });
 
-    test("returns false when DIORAMA_CONTAINER_RUNTIME or DIORAMA_CONTAINER_RUNTIME_ENDPOINT is set", () => {
+    test("returns false when RYD_CONTAINER_RUNTIME or RYD_CONTAINER_RUNTIME_ENDPOINT is set", () => {
       expect(
-        shouldSpawnOciCri("diorama", [], { DIORAMA_CONTAINER_RUNTIME: "containerd" }, false),
+        shouldSpawnOciCri("ryd", [], { RYD_CONTAINER_RUNTIME: "containerd" }, false),
       ).toBe(false);
       expect(
         shouldSpawnOciCri(
-          "diorama",
+          "ryd",
           [],
-          { DIORAMA_CONTAINER_RUNTIME_ENDPOINT: "unix:///run/crio.sock" },
+          { RYD_CONTAINER_RUNTIME_ENDPOINT: "unix:///run/crio.sock" },
           false,
         ),
       ).toBe(false);
     });
 
     test("returns false when config file specifies runtime", () => {
-      const tempDir = mkdtempSync(join(tmpdir(), "diorama-should-spawn-"));
+      const tempDir = mkdtempSync(join(tmpdir(), "ryd-should-spawn-"));
       try {
         const cfgPath = join(tempDir, "config.yaml");
         writeFileSync(cfgPath, "runtime:\n  endpoint: unix:///run/crio.sock\n");
 
-        expect(shouldSpawnOciCri("diorama", ["--config", cfgPath], {}, false)).toBe(false);
-        expect(shouldSpawnOciCri("diorama", ["-c", cfgPath], {}, false)).toBe(false);
-        expect(shouldSpawnOciCri("diorama", [], { DIORAMA_CONFIG: cfgPath }, false)).toBe(false);
+        expect(shouldSpawnOciCri("ryd", ["--config", cfgPath], {}, false)).toBe(false);
+        expect(shouldSpawnOciCri("ryd", ["-c", cfgPath], {}, false)).toBe(false);
+        expect(shouldSpawnOciCri("ryd", [], { RYD_CONFIG: cfgPath }, false)).toBe(false);
       } finally {
         rmSync(tempDir, { recursive: true, force: true });
       }
@@ -304,18 +304,18 @@ describe("Issue #566: Read-only CLI startup ordering contract & oci-cri bypass",
 
   describe("Integration: zero process spawns and zero filesystem writes on read-only invocations", () => {
     test("verifies runBinary executes cleanly with zero spawns and zero socket directory writes", () => {
-      const tempDir = mkdtempSync(join(tmpdir(), "diorama-readonly-integration-"));
+      const tempDir = mkdtempSync(join(tmpdir(), "ryd-readonly-integration-"));
       const binDir = join(tempDir, "bin");
       mkdirSync(binDir, { recursive: true });
 
-      const dioramaMock = join(binDir, "diorama");
+      const rydMock = join(binDir, "ryd");
       const ociCriMock = join(binDir, "oci-cri");
       const ociCriSpawnLog = join(tempDir, "oci-cri-spawned.log");
 
-      // Mock diorama exits 0 and prints args
+      // Mock ryd exits 0 and prints args
       writeFileSync(
-        dioramaMock,
-        '#!/bin/sh\necho "MOCK_DIORAMA_CALLED: $1"\nexit 0\n',
+        rydMock,
+        '#!/bin/sh\necho "MOCK_RYD_CALLED: $1"\nexit 0\n',
         { mode: 0o755 },
       );
       // Mock oci-cri records any spawn invocation
@@ -336,7 +336,7 @@ describe("Issue #566: Read-only CLI startup ordering contract & oci-cri bypass",
           const testScript = `
             Object.defineProperty(process, "platform", { value: "linux" });
             Object.defineProperty(process, "arch", { value: "arm64" });
-            process.env.DIORAMA_OCI_CRI_SOCKET = ${JSON.stringify(nonExistentSocketPath)};
+            process.env.RYD_OCI_CRI_SOCKET = ${JSON.stringify(nonExistentSocketPath)};
 
             const resolveModule = await import("./packages/cli/resolve.js");
             // Temporarily mock resolveBinaryPath to return our test mock binaries
@@ -346,11 +346,11 @@ describe("Issue #566: Read-only CLI startup ordering contract & oci-cri bypass",
               const { spawn, spawnSync } = process.getBuiltinModule("node:child_process");
               const { dirname } = process.getBuiltinModule("node:path");
 
-              const socketPath = process.env.DIORAMA_OCI_CRI_SOCKET || resolveModule.DEFAULT_OCI_CRI_SOCKET;
+              const socketPath = process.env.RYD_OCI_CRI_SOCKET || resolveModule.DEFAULT_OCI_CRI_SOCKET;
               let ociCriProc = null;
 
               if (
-                binName === "diorama" &&
+                binName === "ryd" &&
                 !resolveModule.isReadOnlyInvocation(args) &&
                 !resolveModule.hasExplicitRuntimeSelection(args, process.env) &&
                 !fs.existsSync(socketPath)
@@ -362,7 +362,7 @@ describe("Issue #566: Read-only CLI startup ordering contract & oci-cri bypass",
               }
 
               try {
-                const res = spawnSync(${JSON.stringify(dioramaMock)}, args, {
+                const res = spawnSync(${JSON.stringify(rydMock)}, args, {
                   stdio: "inherit",
                   env: resolveModule.buildRuntimeEnv(binName, process.env, socketPath, args),
                 });
@@ -374,7 +374,7 @@ describe("Issue #566: Read-only CLI startup ordering contract & oci-cri bypass",
               }
             };
 
-            customRunBinary("diorama", [${JSON.stringify(flag)}]);
+            customRunBinary("ryd", [${JSON.stringify(flag)}]);
           `;
 
           const proc = spawnSync(process.execPath, ["--input-type=module", "-e", testScript], {
@@ -383,7 +383,7 @@ describe("Issue #566: Read-only CLI startup ordering contract & oci-cri bypass",
           });
 
           expect(proc.status).toBe(0);
-          expect(proc.stdout).toContain(`MOCK_DIORAMA_CALLED: ${flag}`);
+          expect(proc.stdout).toContain(`MOCK_RYD_CALLED: ${flag}`);
 
           // Assert zero filesystem writes: socket directory was never created
           expect(existsSync(nonExistentSocketDir)).toBe(false);
@@ -402,13 +402,13 @@ describe("Issue #566: Read-only CLI startup ordering contract & oci-cri bypass",
       const hadBinDir = existsSync(primaryDir);
       mkdirSync(primaryDir, { recursive: true });
 
-      const dioramaPath = join(primaryDir, "diorama");
+      const rydPath = join(primaryDir, "ryd");
       const ociCriPath = join(primaryDir, "oci-cri");
-      const ociCriSpawnLog = join(tmpdir(), `diorama-oci-cri-live-test-${Date.now()}.log`);
-      const socketDir = join(tmpdir(), `diorama-socket-live-test-${Date.now()}`);
+      const ociCriSpawnLog = join(tmpdir(), `ryd-oci-cri-live-test-${Date.now()}.log`);
+      const socketDir = join(tmpdir(), `ryd-socket-live-test-${Date.now()}`);
       const socketPath = join(socketDir, "oci-cri.sock");
 
-      writeFileSync(dioramaPath, "#!/bin/sh\necho diorama-ok\nexit 0\n", { mode: 0o755 });
+      writeFileSync(rydPath, "#!/bin/sh\necho ryd-ok\nexit 0\n", { mode: 0o755 });
       writeFileSync(
         ociCriPath,
         `#!/bin/sh\necho spawned >> "${ociCriSpawnLog}"\nexit 0\n`,
@@ -419,10 +419,10 @@ describe("Issue #566: Read-only CLI startup ordering contract & oci-cri bypass",
         const testScript = `
           Object.defineProperty(process, "platform", { value: "linux" });
           Object.defineProperty(process, "arch", { value: "arm64" });
-          process.env.DIORAMA_OCI_CRI_SOCKET = ${JSON.stringify(socketPath)};
+          process.env.RYD_OCI_CRI_SOCKET = ${JSON.stringify(socketPath)};
 
           const { runBinary } = await import("./packages/cli/resolve.js");
-          runBinary("diorama", ["--version"]);
+          runBinary("ryd", ["--version"]);
         `;
 
         const proc = spawnSync(process.execPath, ["--input-type=module", "-e", testScript], {
@@ -431,13 +431,13 @@ describe("Issue #566: Read-only CLI startup ordering contract & oci-cri bypass",
         });
 
         expect(proc.status).toBe(0);
-        expect(proc.stdout).toContain("diorama-ok");
+        expect(proc.stdout).toContain("ryd-ok");
         // Verify socket directory never created
         expect(existsSync(socketDir)).toBe(false);
         // Verify oci-cri never spawned
         expect(existsSync(ociCriSpawnLog)).toBe(false);
       } finally {
-        rmSync(dioramaPath, { force: true });
+        rmSync(rydPath, { force: true });
         rmSync(ociCriPath, { force: true });
         rmSync(socketDir, { recursive: true, force: true });
         rmSync(ociCriSpawnLog, { force: true });

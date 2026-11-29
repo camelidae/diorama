@@ -1,0 +1,36 @@
+[package]
+name = "rydlet"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+autotests = false
+
+[dependencies]
+async-trait = "=0.1.89"
+bytes = "=1.12.1"
+futures-util = { version = "=0.3.34", default-features = false, features = ["sink", "std"] }
+rustix = { version = "=1.1.6", features = ["fs"] }
+ryd-apiserver = { version = "=0.1.0", path = "../ryd-apiserver" }
+ryd-config = { version = "=0.1.0", path = "../ryd-config" }
+ryd-cri = { version = "=0.1.0", path = "../ryd-cri" }
+ryd-network = { version = "=0.1.0", path = "../ryd-network" }
+ryd-pki = { version = "=0.1.0", path = "../ryd-pki" }
+ryd-supervisor = { version = "=0.1.0", path = "../ryd-supervisor" }
+serde = { version = "=1.0.229", features = ["derive"] }
+serde_json = "=1.0.151"
+thiserror = "=2.0.18"
+tokio = { version = "=1.54.1", features = ["rt", "macros", "sync", "time", "net", "io-util", "fs", "process"] }
+tokio-quiche = { version = "=0.20.1", default-features = false }
+
+[dev-dependencies]
+ryd-datastore = { version = "=0.1.0", path = "../ryd-datastore" }
+tempfile = "3.8"
+tokio = { version = "=1.54.1", features = ["test-util", "rt-multi-thread"] }
+
+[lints]
+workspace = true
+
+[[test]]
+name = "suite"
+path = "tests/suite.rs"

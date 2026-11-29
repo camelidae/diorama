@@ -6,7 +6,7 @@ matches what you want to check:
 | Path | Runs against | Purpose |
 | --- | --- | --- |
 | [Local regression tests](#local-regression-tests) | In-memory services and temporary API servers | Check implementation changes without a node container |
-| [Live-node probes](#live-node-probes) | A fresh diorama container | Exercise client and workload behavior end to end |
+| [Live-node probes](#live-node-probes) | A fresh ryd container | Exercise client and workload behavior end to end |
 | [Official Kubernetes suite](#official-kubernetes-suite) | An existing cluster | Run the upstream conformance requirements through Sonobuoy or Hydrophone |
 
 The [conformance checklist](conformance.md) targets Kubernetes 1.35. The
@@ -18,8 +18,8 @@ repository also contains a [catalog printer](#upstream-catalog-printer) labelled
 From the repository root, with the [development toolchain](development.md):
 
 ```sh
-cargo test --locked -p diorama-conformance --test suite -- --nocapture
-cargo test --locked -p diorama-apiserver --test suite conformance -- --nocapture
+cargo test --locked -p ryd-conformance --test suite -- --nocapture
+cargo test --locked -p ryd-apiserver --test suite conformance -- --nocapture
 ```
 
 The first command runs the two non-ignored client regression tests for Events,
@@ -32,7 +32,7 @@ Neither command starts the live-node probes. To list all tests in the dedicated
 conformance crate without executing them:
 
 ```sh
-cargo test --locked -p diorama-conformance --test suite -- --list
+cargo test --locked -p ryd-conformance --test suite -- --list
 ```
 
 ## Live-node probes
@@ -50,19 +50,19 @@ To build inside a container, substitute `make CONTAINER_ENGINE=podman image-sour
 for the first command. To test another image already present in the same engine:
 
 ```sh
-make CONTAINER_ENGINE=podman conformance IMAGE=localhost/diorama:my-build
+make CONTAINER_ENGINE=podman conformance IMAGE=localhost/ryd:my-build
 ```
 
 The equivalent filtered Cargo command is:
 
 ```sh
-CONTAINER_ENGINE=podman DIORAMA_IMAGE=localhost/diorama:latest \
-  cargo test --locked -p diorama-conformance --test suite \
+CONTAINER_ENGINE=podman RYD_IMAGE=localhost/ryd:latest \
+  cargo test --locked -p ryd-conformance --test suite \
   client_gaps::client_gaps -- --exact --ignored --nocapture
 ```
 
-The [probe harness](../crates/diorama-conformance/tests/client_gaps.rs) creates
-`diorama-conformance-<process-id>`, publishes an available local API port, reads its
+The [probe harness](../crates/ryd-conformance/tests/client_gaps.rs) creates
+`ryd-conformance-<process-id>`, publishes an available local API port, reads its
 kubeconfig, and waits for the API. You do not need to start a node or supply a
 kubeconfig beforehand. It tests discovery, resource operations, controllers,
 volumes, logs, and exec, then prints a PASS/FAIL table and totals. A failed probe
@@ -70,20 +70,20 @@ makes the command fail. Setup failures stop the run before the table is printed.
 
 The harness attempts to remove its container when the test exits. An interrupted
 process may leave that container behind; remove only that test container after
-collecting any logs you need. The probes are diorama-specific and do not replace
+collecting any logs you need. The probes are ryd-specific and do not replace
 the official Kubernetes suite.
 
 ## Upstream catalog printer
 
 ```sh
-cargo test --locked -p diorama-conformance --test suite \
+cargo test --locked -p ryd-conformance --test suite \
   client_gaps::upstream_conformance_catalog -- --exact --ignored --nocapture
 ```
 
-This reads [conformance.yaml](../crates/diorama-conformance/tests/fixtures/conformance.yaml),
+This reads [conformance.yaml](../crates/ryd-conformance/tests/fixtures/conformance.yaml),
 groups its 462 entries by SIG, prints every entry as `not covered`, and
 **intentionally fails**. The source identifies this catalog as Kubernetes 1.37.1.
-It does not start a cluster or measure diorama's support for those requirements.
+It does not start a cluster or measure ryd's support for those requirements.
 
 Keep the exact filters above: an unfiltered `--ignored` run selects both the
 live probes and this deliberately failing catalog printer. Do not use the 1.37.1
@@ -114,7 +114,7 @@ kubectl get nodes
 
 Confirm the context and server version before proceeding. Use the official suite
 for that Kubernetes version; the checklist on this branch covers 1.35. Record the
-diorama build, server version, runner version, and selected test image with the
+ryd build, server version, runner version, and selected test image with the
 results. The local catalog's version is not a reason to select a different suite.
 
 ### Run and collect results

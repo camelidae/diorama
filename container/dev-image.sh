@@ -15,7 +15,7 @@ case "$(uname -m)" in
 esac
 
 engine=${CONTAINER_ENGINE:-podman}
-image=${IMAGE:-localhost/diorama:latest}
+image=${IMAGE:-localhost/ryd:latest}
 
 export PATH="${HOME}/.cargo/bin:${PATH}"
 cd "$root"
@@ -51,7 +51,7 @@ set(CMAKE_RANLIB "${ranlib_bin:-ranlib}" CACHE FILEPATH "Ranlib" FORCE)
 EOF
     export "CMAKE_TOOLCHAIN_FILE_${target_env}=${toolchain_file}"
 fi
-if ! RUSTC_WRAPPER="" CARGO_PROFILE_DEV_CODEGEN_BACKEND=llvm cargo build --locked --target "$target" -p diorama -p dioramactl; then
+if ! RUSTC_WRAPPER="" CARGO_PROFILE_DEV_CODEGEN_BACKEND=llvm cargo build --locked --target "$target" -p ryd -p rydctl; then
     if [ "$(uname -s)" != "Linux" ]; then
         printf 'host musl build failed on %s; run "make image-source" to compile inside the container\n' "$(uname -s)" >&2
     fi
@@ -60,12 +60,12 @@ fi
 
 build_target_dir=${CARGO_TARGET_DIR:-$root/target}
 mkdir -p "$root/dist"
-cp "$build_target_dir/$target/debug/diorama" "$root/dist/diorama"
-cp "$build_target_dir/$target/debug/dioramactl" "$root/dist/dioramactl"
+cp "$build_target_dir/$target/debug/ryd" "$root/dist/ryd"
+cp "$build_target_dir/$target/debug/rydctl" "$root/dist/rydctl"
 if command -v "${target}-strip" >/dev/null 2>&1; then
-    "${target}-strip" "$root/dist/diorama" "$root/dist/dioramactl"
+    "${target}-strip" "$root/dist/ryd" "$root/dist/rydctl"
 fi
-chmod +x "$root/dist/diorama" "$root/dist/dioramactl"
+chmod +x "$root/dist/ryd" "$root/dist/rydctl"
 
 case "$engine" in
     *podman*)

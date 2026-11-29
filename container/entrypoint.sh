@@ -3,7 +3,7 @@
 # A mounted volume hides paths created at image build time, so this runs at start.
 set -eu
 
-state=${DIORAMA_PATH:-/var/lib/diorama}
+state=${RYD_PATH:-/var/lib/ryd}
 prev=
 for arg in "$@"; do
     if [ "$prev" = "--path" ]; then
@@ -50,10 +50,10 @@ done
 
 # Release images carry the workload archives outside the mounted state directory.
 # Refresh them from the installed release before containerd imports enabled images.
-if [ -d /usr/local/share/diorama/images ]; then
+if [ -d /usr/local/share/ryd/images ]; then
     mkdir -p "$state/images"
     touch "$state/images/offline"
-    for archive in /usr/local/share/diorama/images/*.tar.gz; do
+    for archive in /usr/local/share/ryd/images/*.tar.gz; do
         [ -f "$archive" ] || continue
         cp "$archive" "$state/images/"
     done
@@ -93,4 +93,4 @@ if command -v iptables >/dev/null 2>&1; then
     iptables -t nat -A PREROUTING -p tcp --dport 6443 -j DNAT --to-destination 127.0.0.1:6443 2>/dev/null || true
 fi
 
-exec /usr/local/bin/diorama "$@"
+exec /usr/local/bin/ryd "$@"

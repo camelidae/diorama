@@ -27,7 +27,7 @@ import {
   verifyPackageStaged,
 } from "./index.ts";
 
-describe("@diorama/publisher-cli build & publish helper", () => {
+describe("@ryd/publisher-cli build & publish helper", () => {
   test("normalizes semver tags and infers npm dist-tags", () => {
     expect(normalizeVersion("v0.1.0-pr.9")).toBe("0.1.0-pr.9");
     expect(normalizeVersion("0.2.0")).toBe("0.2.0");
@@ -43,15 +43,15 @@ describe("@diorama/publisher-cli build & publish helper", () => {
     expect(MAX_OCI_CRI_ARCHIVE_BYTES).toBe(64 * 1024 * 1024);
     expect(MAX_OCI_CRI_BINARY_BYTES).toBe(128 * 1024 * 1024);
     expect(ALLOWED_OCI_LIB_RELEASE_PREFIX).toBe(
-      "https://github.com/geoffsee/oci-lib/releases/download/",
+      "https://github.com/heimsbru/oci-lib/releases/download/",
     );
     expect(OCI_CRI_RELEASES.amd64.sha256).toHaveLength(64);
     expect(OCI_CRI_RELEASES.arm64.sha256).toHaveLength(64);
 
-    const tempRoot = mkdtempSync(join(tmpdir(), "diorama-sha256-check-"));
+    const tempRoot = mkdtempSync(join(tmpdir(), "ryd-sha256-check-"));
     try {
       const sample = join(tempRoot, "sample.bin");
-      writeFileSync(sample, "diorama-test-payload");
+      writeFileSync(sample, "ryd-test-payload");
       expect(sha256File(sample)).toBe(
         "256dc006eb7573f77dc92200412c8196d30b6ac359e4c2ba4f8fb3fcb628200e",
       );
@@ -70,35 +70,35 @@ describe("@diorama/publisher-cli build & publish helper", () => {
 
     expect(() =>
       validateOciCriReleaseSpec("amd64", {
-        url: "https://malicious.org/geoffsee/oci-lib/releases/download/v0.1.14/oci-cri.tar.gz",
+        url: "https://malicious.org/heimsbru/oci-lib/releases/download/v0.1.14/oci-cri.tar.gz",
         sha256: "0e2b24dcfb36caf413fc1a390c32652f580d99a45fe6239959de887f506601d9",
       }),
     ).toThrow(/Invalid release URL/);
 
     expect(() =>
       validateOciCriReleaseSpec("amd64", {
-        url: `https://github.com/geoffsee/oci-lib/releases/download/v0.1.13/oci-cri.tar.gz`,
+        url: `https://github.com/heimsbru/oci-lib/releases/download/v0.1.13/oci-cri.tar.gz`,
         sha256: "0e2b24dcfb36caf413fc1a390c32652f580d99a45fe6239959de887f506601d9",
       }),
     ).toThrow(/Invalid release URL/);
 
     expect(() =>
       validateOciCriReleaseSpec("amd64", {
-        url: `https://github.com/geoffsee/oci-lib/releases/download/${OCI_LIB_VERSION}/oci-cri.tar.gz`,
+        url: `https://github.com/heimsbru/oci-lib/releases/download/${OCI_LIB_VERSION}/oci-cri.tar.gz`,
         sha256: "0E2B24DCFB36CAF413FC1A390C32652F580D99A45FE6239959DE887F506601D9",
       }),
     ).toThrow(/Invalid SHA-256 digest/);
 
     expect(() =>
       validateOciCriReleaseSpec("amd64", {
-        url: `https://github.com/geoffsee/oci-lib/releases/download/${OCI_LIB_VERSION}/oci-cri.tar.gz`,
+        url: `https://github.com/heimsbru/oci-lib/releases/download/${OCI_LIB_VERSION}/oci-cri.tar.gz`,
         sha256: "0e2b24dcfb36caf413fc1a390c32652f580d99a45fe6239959de887f506601d",
       }),
     ).toThrow(/Invalid SHA-256 digest/);
 
     expect(() =>
       validateOciCriReleaseSpec("amd64", {
-        url: `https://github.com/geoffsee/oci-lib/releases/download/${OCI_LIB_VERSION}/oci-cri.tar.gz`,
+        url: `https://github.com/heimsbru/oci-lib/releases/download/${OCI_LIB_VERSION}/oci-cri.tar.gz`,
         sha256: "zz2b24dcfb36caf413fc1a390c32652f580d99a45fe6239959de887f506601d9",
       }),
     ).toThrow(/Invalid SHA-256 digest/);
@@ -109,7 +109,7 @@ describe("@diorama/publisher-cli build & publish helper", () => {
   });
 
   test("verifies archive SHA-256 and rejects mismatches, empty files, and oversized archives", () => {
-    const tempDir = mkdtempSync(join(tmpdir(), "diorama-archive-verify-"));
+    const tempDir = mkdtempSync(join(tmpdir(), "ryd-archive-verify-"));
     try {
       const validArchive = join(tempDir, "valid.bin");
       writeFileSync(validArchive, "test-archive-payload");
@@ -150,7 +150,7 @@ describe("@diorama/publisher-cli build & publish helper", () => {
   });
 
   test("inspects archive entries and rejects symlinks, path traversals, or invalid extracted binaries", () => {
-    const tempDir = mkdtempSync(join(tmpdir(), "diorama-extract-test-"));
+    const tempDir = mkdtempSync(join(tmpdir(), "ryd-extract-test-"));
     try {
       // 1. Archive with symlink entry
       const symlinkSrcDir = join(tempDir, "sym-src");
@@ -264,7 +264,7 @@ describe("@diorama/publisher-cli build & publish helper", () => {
   });
 
   test("syncs versions and stages prebuilt release binaries across workspace", () => {
-    const tempRoot = mkdtempSync(join(tmpdir(), "diorama-npm-test-"));
+    const tempRoot = mkdtempSync(join(tmpdir(), "ryd-npm-test-"));
     const distDir = join(tempRoot, "dist");
     const npmRoot = join(tempRoot, "npm");
     try {
@@ -273,19 +273,19 @@ describe("@diorama/publisher-cli build & publish helper", () => {
         mkdirSync(join(npmRoot, "packages", arch), { recursive: true });
         writeFileSync(
           join(npmRoot, "packages", arch, "package.json"),
-          JSON.stringify({ name: `@diorama/${arch}`, version: "0.0.0" }),
+          JSON.stringify({ name: `@ryd/${arch}`, version: "0.0.0" }),
         );
-        writeFileSync(join(distDir, `diorama-linux-${arch}`), `diorama-${arch}`);
+        writeFileSync(join(distDir, `ryd-linux-${arch}`), `ryd-${arch}`);
         writeFileSync(
-          join(distDir, `dioramactl-linux-${arch}`),
-          `dioramactl-${arch}`,
+          join(distDir, `rydctl-linux-${arch}`),
+          `rydctl-${arch}`,
         );
         writeFileSync(join(distDir, `oci-cri-linux-${arch}`), `oci-cri-${arch}`);
       }
       writeFileSync(
         join(npmRoot, "package.json"),
         JSON.stringify({
-          name: "@diorama/cli",
+          name: "@ryd/cli",
           version: "0.0.0",
           optionalDependencies: {},
         }),
@@ -305,9 +305,9 @@ describe("@diorama/publisher-cli build & publish helper", () => {
       );
       expect(rootManifest.version).toBe("0.1.1");
       expect(rootManifest.optionalDependencies).toEqual({
-        "@diorama/amd64": "0.1.1",
-        "@diorama/arm64": "0.1.1",
-        "@diorama/aarch64": "0.1.1",
+        "@ryd/amd64": "0.1.1",
+        "@ryd/arm64": "0.1.1",
+        "@ryd/aarch64": "0.1.1",
       });
 
       for (const arch of ["amd64", "arm64", "aarch64"] as const) {

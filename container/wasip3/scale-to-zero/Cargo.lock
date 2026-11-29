@@ -87,7 +87,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "diorama-http-activation"
+name = "ryd-http-activation"
 version = "0.1.0"
 dependencies = [
  "anyhow",

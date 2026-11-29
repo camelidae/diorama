@@ -1,8 +1,8 @@
 {
-  "name": "@diorama/publisher-cli",
+  "name": "@ryd/publisher-cli",
   "version": "0.1.0",
   "private": true,
-  "description": "Build, stage, pack, and publish CLI for @diorama npm packages",
+  "description": "Build, stage, pack, and publish CLI for @ryd npm packages",
   "type": "module",
   "module": "./index.ts",
   "bin": {

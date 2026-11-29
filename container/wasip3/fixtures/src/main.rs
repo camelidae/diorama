@@ -11,7 +11,7 @@ use std::{
 };
 
 #[derive(Parser)]
-#[command(about = "Run Diorama WASI fixtures on disposable infrastructure")]
+#[command(about = "Run Ryd WASI fixtures on disposable infrastructure")]
 struct Cli {
     #[command(subcommand)]
     command: Fixture,
@@ -23,7 +23,7 @@ enum Fixture {
     Image {
         wasm: PathBuf,
         output: PathBuf,
-        #[arg(default_value = "localhost/diorama-p3-probe:dev")]
+        #[arg(default_value = "localhost/ryd-p3-probe:dev")]
         name: String,
     },
     /// Publish single, indexed, and mixed-platform probe tags.

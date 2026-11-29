@@ -1,4 +1,4 @@
-# HTTP scale-to-zero on a local Diorama node
+# HTTP scale-to-zero on a local Ryd node
 
 The gateway owns the exact route `/hello`. It authenticates the caller, opens a lease on the controller's Unix socket and waits for the Wasmtime shim to accept TCP connections. It forwards the original request to `/` on the configured Service, including its query string and body. Each request still gets a fresh WASI guest in the shim. The gateway releases the lease when the response stream ends or the exchange is dropped. After 30 idle seconds the controller requests zero replicas. A request during shutdown waits for the old endpoint to drain before starting a new pod.
 
@@ -12,7 +12,7 @@ If a cold start times out, the controller immediately begins scaling that worklo
 
 ## Install
 
-Use a Diorama node built with the HTTP-capable Wasmtime shim and this repository's scale-subresource authorization change. Publish `127.0.0.1:18082:30082` when creating the node container. Point `KUBECONFIG` at that node, set `node` to the Podman container name, and run these commands from this directory.
+Use a Ryd node built with the HTTP-capable Wasmtime shim and this repository's scale-subresource authorization change. Publish `127.0.0.1:18082:30082` when creating the node container. Point `KUBECONFIG` at that node, set `node` to the Podman container name, and run these commands from this directory.
 
 Build a static Linux executable for the node architecture. This ARM64 example assumes a musl cross toolchain on the build host. On Linux ARM64, a native musl compiler also works.
 
@@ -24,22 +24,22 @@ cargo build --locked --release --target aarch64-unknown-linux-musl
 umask 077
 work=$(mktemp -d)
 mkdir "$work/image"
-cp Containerfile target/aarch64-unknown-linux-musl/release/diorama-http-activation "$work/image/"
-podman build --platform linux/arm64 -t localhost/diorama-http-activation:local "$work/image"
-podman save --format oci-archive localhost/diorama-http-activation:local | gzip > "$work/activation.tar.gz"
+cp Containerfile target/aarch64-unknown-linux-musl/release/ryd-http-activation "$work/image/"
+podman build --platform linux/arm64 -t localhost/ryd-http-activation:local "$work/image"
+podman save --format oci-archive localhost/ryd-http-activation:local | gzip > "$work/activation.tar.gz"
 ```
 
-Package the compiled HTTP component using the in-tree `dioramactl`. The manifests use the node's local containerd store. Keep both archives in Diorama's add-on image directory so it can import them again at node startup.
+Package the compiled HTTP component using the in-tree `rydctl`. The manifests use the node's local containerd store. Keep both archives in Ryd's add-on image directory so it can import them again at node startup.
 
 ```sh
-dioramactl wasm deploy "$component" --name hello --kind deployment --port 8080 \
+rydctl wasm deploy "$component" --name hello --kind deployment --port 8080 \
   --image localhost/wasi-http:dev --dry-run -o "$work/wasm"
 gzip -c "$work/wasm/app.image.tar" > "$work/hello.tar.gz"
-podman exec "$node" mkdir -p /var/lib/diorama/images/addons
+podman exec "$node" mkdir -p /var/lib/ryd/images/addons
 for image in activation hello; do
-  archive="/var/lib/diorama/images/addons/$image.tar.gz"
+  archive="/var/lib/ryd/images/addons/$image.tar.gz"
   podman cp "$work/$image.tar.gz" "$node:$archive"
-  podman exec "$node" ctr -a /var/lib/diorama/containerd/state/containerd.sock -n k8s.io \
+  podman exec "$node" ctr -a /var/lib/ryd/containerd/state/containerd.sock -n k8s.io \
     images import --all-platforms "$archive"
 done
 kubectl apply -f workload.yaml
@@ -74,7 +74,7 @@ Expect `200` and `Hello, WASI!` on that request. A second request while warm avo
 
 ## Run the acceptance tests
 
-The suite creates a disposable Diorama node and private credentials, installs the gateway and controller, and exercises two real WASI Deployments. Use a local node image that includes the HTTP shim, CoreDNS, pause and BusyBox. From this directory, build the Linux activation binary for the node as above, then run the following commands with the matching node image and binary.
+The suite creates a disposable Ryd node and private credentials, installs the gateway and controller, and exercises two real WASI Deployments. Use a local node image that includes the HTTP shim, CoreDNS, pause and BusyBox. From this directory, build the Linux activation binary for the node as above, then run the following commands with the matching node image and binary.
 
 ```sh
 rustup target add wasm32-wasip3

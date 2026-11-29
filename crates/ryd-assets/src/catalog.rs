@@ -1,0 +1,115 @@
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(rename_all = "kebab-case")]
+pub enum AssetId {
+    Containerd,
+    #[serde(rename = "containerd-shim-runc-v2")]
+    ContainerdShim,
+    Crun,
+    CniBridge,
+    CniHostLocal,
+    CniPortmap,
+    CniLoopback,
+    FuseOverlayfsSnapshotter,
+    ImageCoredns,
+    ImagePause,
+    ImageLocalPath,
+    ImageLocalPathHelper,
+    ImagePortainerAgent,
+    ImageD2k,
+    ImageRyd,
+}
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Encoding {
+    Identity,
+    Zstd,
+    Gzip,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Executable,
+    Image,
+}
+/// Source/reference identity is not a resolved production payload pin.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CatalogEntry {
+    pub id: AssetId,
+    pub kind: Kind,
+    pub reference: &'static str,
+    pub encoding: Encoding,
+}
+const ENTRIES: [CatalogEntry; 15] = [
+    entry(
+        AssetId::Containerd,
+        "containerd/43aa4ea134f3e50791b8537c48a18303f0fcc775",
+        Encoding::Identity,
+    ),
+    entry(
+        AssetId::ContainerdShim,
+        "containerd/43aa4ea134f3e50791b8537c48a18303f0fcc775/containerd-shim-runc-v2",
+        Encoding::Zstd,
+    ),
+    entry(AssetId::Crun, "crun/1.26", Encoding::Zstd),
+    entry(
+        AssetId::CniBridge,
+        "containernetworking/plugins/v1.9.0/bridge",
+        Encoding::Zstd,
+    ),
+    entry(
+        AssetId::CniHostLocal,
+        "containernetworking/plugins/v1.9.0/host-local",
+        Encoding::Zstd,
+    ),
+    entry(
+        AssetId::CniPortmap,
+        "containernetworking/plugins/v1.9.0/portmap",
+        Encoding::Zstd,
+    ),
+    entry(
+        AssetId::CniLoopback,
+        "containernetworking/plugins/v1.9.0/loopback",
+        Encoding::Zstd,
+    ),
+    entry(
+        AssetId::FuseOverlayfsSnapshotter,
+        "containerd-fuse-overlayfs-grpc/v2.1.7",
+        Encoding::Identity,
+    ),
+    image(AssetId::ImageCoredns, "docker.io/coredns/coredns:1.14.4"),
+    image(AssetId::ImagePause, "docker.io/portainer/pause:latest"),
+    image(
+        AssetId::ImageLocalPath,
+        "ghcr.io/heimsbru/ryd-local-path-provisioner:v0.0.36-1",
+    ),
+    image(
+        AssetId::ImageLocalPathHelper,
+        "docker.io/library/busybox:latest",
+    ),
+    image(
+        AssetId::ImagePortainerAgent,
+        "docker.io/portainer/agent:lts",
+    ),
+    image(AssetId::ImageD2k, "docker.io/portainer/d2k:1.2.3"),
+    image(AssetId::ImageRyd, "ghcr.io/heimsbru/ryd:latest"),
+];
+const fn entry(id: AssetId, reference: &'static str, encoding: Encoding) -> CatalogEntry {
+    CatalogEntry {
+        id,
+        kind: Kind::Executable,
+        reference,
+        encoding,
+    }
+}
+const fn image(id: AssetId, reference: &'static str) -> CatalogEntry {
+    CatalogEntry {
+        id,
+        kind: Kind::Image,
+        reference,
+        encoding: Encoding::Gzip,
+    }
+}
+pub fn catalog() -> &'static [CatalogEntry] {
+    &ENTRIES
+}

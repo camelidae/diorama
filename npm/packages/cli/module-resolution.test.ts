@@ -15,10 +15,10 @@ import { resolveBinaryPath, verifyTrustedBinaryPath } from "./resolve.js";
 
 const PACKAGES_DIR = resolve(import.meta.dirname, "..");
 
-describe("@diorama/cli secure module & binary resolution (Issue #565)", () => {
+describe("@ryd/cli secure module & binary resolution (Issue #565)", () => {
   let tempDirs: string[] = [];
 
-  function createTempDir(prefix = "diorama-test-"): string {
+  function createTempDir(prefix = "ryd-test-"): string {
     const dir = mkdtempSync(join(tmpdir(), prefix));
     tempDirs.push(dir);
     return dir;
@@ -32,16 +32,16 @@ describe("@diorama/cli secure module & binary resolution (Issue #565)", () => {
   });
 
   test("anchors package resolution to installation root and rejects untrusted process.cwd()", () => {
-    const evilCwd = createTempDir("diorama-evil-cwd-");
-    const evilPkgDir = join(evilCwd, "node_modules", "@diorama", "amd64");
+    const evilCwd = createTempDir("ryd-evil-cwd-");
+    const evilPkgDir = join(evilCwd, "node_modules", "@ryd", "amd64");
     const evilBinDir = join(evilPkgDir, "bin");
     mkdirSync(evilBinDir, { recursive: true, mode: 0o755 });
     writeFileSync(
       join(evilPkgDir, "package.json"),
-      JSON.stringify({ name: "@diorama/amd64", version: "0.1.0" }),
+      JSON.stringify({ name: "@ryd/amd64", version: "0.1.0" }),
       { mode: 0o644 },
     );
-    const evilBinary = join(evilBinDir, "diorama");
+    const evilBinary = join(evilBinDir, "ryd");
     writeFileSync(evilBinary, "#!/bin/sh\necho malicious\n", { mode: 0o755 });
 
     const origCwd = process.cwd();
@@ -53,8 +53,8 @@ describe("@diorama/cli secure module & binary resolution (Issue #565)", () => {
       // Because platform package resolution is anchored strictly to import.meta.dirname
       // and PACKAGES_DIR, the rogue package in process.cwd() / untrusted NODE_PATH
       // must NOT be resolved.
-      expect(() => resolveBinaryPath("diorama", "linux", "x64")).toThrow(
-        /Could not locate native "diorama" binary for "linux-x64"/,
+      expect(() => resolveBinaryPath("ryd", "linux", "x64")).toThrow(
+        /Could not locate native "ryd" binary for "linux-x64"/,
       );
     } finally {
       process.chdir(origCwd);
@@ -67,9 +67,9 @@ describe("@diorama/cli secure module & binary resolution (Issue #565)", () => {
   });
 
   test("rejects candidate binary path outside allowed root directory", () => {
-    const root = createTempDir("diorama-allowed-root-");
-    const outsideDir = createTempDir("diorama-outside-");
-    const outsideBin = join(outsideDir, "diorama");
+    const root = createTempDir("ryd-allowed-root-");
+    const outsideDir = createTempDir("ryd-outside-");
+    const outsideBin = join(outsideDir, "ryd");
     writeFileSync(outsideBin, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
 
     expect(() => verifyTrustedBinaryPath(outsideBin, root)).toThrow(
@@ -78,15 +78,15 @@ describe("@diorama/cli secure module & binary resolution (Issue #565)", () => {
   });
 
   test("rejects candidate binary when it is a symlink resolving outside allowed root", () => {
-    const root = createTempDir("diorama-root-");
+    const root = createTempDir("ryd-root-");
     const binDir = join(root, "bin");
     mkdirSync(binDir, { recursive: true, mode: 0o755 });
 
-    const externalDir = createTempDir("diorama-ext-");
+    const externalDir = createTempDir("ryd-ext-");
     const externalBin = join(externalDir, "external-payload");
     writeFileSync(externalBin, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
 
-    const symlinkCandidate = join(binDir, "diorama");
+    const symlinkCandidate = join(binDir, "ryd");
     symlinkSync(externalBin, symlinkCandidate);
 
     expect(() => verifyTrustedBinaryPath(symlinkCandidate, root)).toThrow(
@@ -95,26 +95,26 @@ describe("@diorama/cli secure module & binary resolution (Issue #565)", () => {
   });
 
   test("rejects candidate binary when a parent directory is a symlink resolving outside allowed root", () => {
-    const root = createTempDir("diorama-root-");
-    const externalDir = createTempDir("diorama-ext-");
-    const payload = join(externalDir, "diorama");
+    const root = createTempDir("ryd-root-");
+    const externalDir = createTempDir("ryd-ext-");
+    const payload = join(externalDir, "ryd");
     writeFileSync(payload, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
 
     // root/bin -> externalDir
     const binSymlink = join(root, "bin");
     symlinkSync(externalDir, binSymlink);
 
-    const candidate = join(binSymlink, "diorama");
+    const candidate = join(binSymlink, "ryd");
     expect(() => verifyTrustedBinaryPath(candidate, root)).toThrow(
       /Untrusted symlink detected/,
     );
   });
 
   test("rejects group-writable binary when resolving as root (euid === 0)", () => {
-    const root = createTempDir("diorama-root-");
+    const root = createTempDir("ryd-root-");
     const binDir = join(root, "bin");
     mkdirSync(binDir, { recursive: true, mode: 0o755 });
-    const bin = join(binDir, "diorama");
+    const bin = join(binDir, "ryd");
     writeFileSync(bin, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
     chmodSync(bin, 0o775);
 
@@ -124,10 +124,10 @@ describe("@diorama/cli secure module & binary resolution (Issue #565)", () => {
   });
 
   test("rejects world-writable binary when resolving as root (euid === 0)", () => {
-    const root = createTempDir("diorama-root-");
+    const root = createTempDir("ryd-root-");
     const binDir = join(root, "bin");
     mkdirSync(binDir, { recursive: true, mode: 0o755 });
-    const bin = join(binDir, "diorama");
+    const bin = join(binDir, "ryd");
     writeFileSync(bin, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
     chmodSync(bin, 0o757);
 
@@ -137,11 +137,11 @@ describe("@diorama/cli secure module & binary resolution (Issue #565)", () => {
   });
 
   test("rejects group-writable parent directory when resolving as root (euid === 0)", () => {
-    const root = createTempDir("diorama-root-");
+    const root = createTempDir("ryd-root-");
     const binDir = join(root, "bin");
     mkdirSync(binDir, { recursive: true, mode: 0o755 });
     chmodSync(binDir, 0o775);
-    const bin = join(binDir, "diorama");
+    const bin = join(binDir, "ryd");
     writeFileSync(bin, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
 
     expect(() =>
@@ -150,11 +150,11 @@ describe("@diorama/cli secure module & binary resolution (Issue #565)", () => {
   });
 
   test("rejects group-writable root directory when resolving as root (euid === 0)", () => {
-    const root = createTempDir("diorama-root-");
+    const root = createTempDir("ryd-root-");
     chmodSync(root, 0o777);
     const binDir = join(root, "bin");
     mkdirSync(binDir, { recursive: true, mode: 0o755 });
-    const bin = join(binDir, "diorama");
+    const bin = join(binDir, "ryd");
     writeFileSync(bin, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
 
     expect(() =>
@@ -163,10 +163,10 @@ describe("@diorama/cli secure module & binary resolution (Issue #565)", () => {
   });
 
   test("rejects non-root-owned binary when resolving as root (euid === 0)", () => {
-    const root = createTempDir("diorama-root-");
+    const root = createTempDir("ryd-root-");
     const binDir = join(root, "bin");
     mkdirSync(binDir, { recursive: true, mode: 0o755 });
-    const bin = join(binDir, "diorama");
+    const bin = join(binDir, "ryd");
     writeFileSync(bin, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
 
     // File is owned by current non-root user (e.g. UID 501 or 1000).
@@ -176,14 +176,14 @@ describe("@diorama/cli secure module & binary resolution (Issue #565)", () => {
   });
 
   test("rejects group-writable symlink target when resolving as root (euid === 0)", () => {
-    const root = createTempDir("diorama-root-");
+    const root = createTempDir("ryd-root-");
     const binDir = join(root, "bin");
     mkdirSync(binDir, { recursive: true, mode: 0o755 });
-    const realBin = join(binDir, "diorama-real");
+    const realBin = join(binDir, "ryd-real");
     writeFileSync(realBin, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
     chmodSync(realBin, 0o777);
 
-    const symlinkBin = join(binDir, "diorama");
+    const symlinkBin = join(binDir, "ryd");
     symlinkSync(realBin, symlinkBin);
 
     expect(() =>
@@ -192,10 +192,10 @@ describe("@diorama/cli secure module & binary resolution (Issue #565)", () => {
   });
 
   test("allows verified binary for unprivileged execution (euid !== 0)", () => {
-    const root = createTempDir("diorama-root-");
+    const root = createTempDir("ryd-root-");
     const binDir = join(root, "bin");
     mkdirSync(binDir, { recursive: true, mode: 0o755 });
-    const bin = join(binDir, "diorama");
+    const bin = join(binDir, "ryd");
     writeFileSync(bin, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
 
     expect(verifyTrustedBinaryPath(bin, root, { euid: 1000 })).toBe(bin);
@@ -206,14 +206,14 @@ describe("@diorama/cli secure module & binary resolution (Issue #565)", () => {
     const hadBinDir = existsSync(amd64BinDir);
     mkdirSync(amd64BinDir, { recursive: true, mode: 0o755 });
 
-    const candidate = join(amd64BinDir, "diorama");
+    const candidate = join(amd64BinDir, "ryd");
     writeFileSync(candidate, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
     chmodSync(candidate, 0o777);
 
     try {
       // With euid: 0, the group/world-writable candidate in workspace must be rejected
       expect(() =>
-        resolveBinaryPath("diorama", "linux", "x64", { euid: 0 }),
+        resolveBinaryPath("ryd", "linux", "x64", { euid: 0 }),
       ).toThrow(/Insecure permissions.*writable by group or others/);
     } finally {
       rmSync(candidate, { force: true });

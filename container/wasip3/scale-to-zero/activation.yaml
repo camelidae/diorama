@@ -21,7 +21,7 @@ spec:
         seccompProfile: {type: RuntimeDefault}
       containers:
         - name: gateway
-          image: localhost/diorama-http-activation:local
+          image: localhost/ryd-http-activation:local
           imagePullPolicy: Never
           args: [gateway]
           ports: [{containerPort: 8080}]
@@ -36,7 +36,7 @@ spec:
             - {name: ipc, mountPath: /run/activation, readOnly: true}
             - {name: gateway-key, mountPath: /run/private, readOnly: true}
         - name: controller
-          image: localhost/diorama-http-activation:local
+          image: localhost/ryd-http-activation:local
           imagePullPolicy: Never
           args: [controller]
           securityContext:

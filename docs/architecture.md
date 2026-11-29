@@ -1,7 +1,7 @@
 # Architecture
 
-diorama runs cluster services and workloads under a dependency-aware supervisor.
-The `diorama` executable starts the node; `dioramactl` handles installation,
+ryd runs cluster services and workloads under a dependency-aware supervisor.
+The `ryd` executable starts the node; `rydctl` handles installation,
 bundles, upgrades, and administrative commands.
 
 ## Cluster services
@@ -20,7 +20,7 @@ These services are implemented in Rust. Component documentation is linked from
 ## Workload execution
 
 The kubelet reconciles Pods assigned to its node and communicates with a container
-runtime through CRI. diorama can manage containerd or connect to a host-managed
+runtime through CRI. ryd can manage containerd or connect to a host-managed
 CRI endpoint. Networking connects Pods and implements Service routing; DNS and
 local-path storage provide name resolution and persistent volumes.
 
@@ -52,13 +52,13 @@ for the two-controller environment and current limits.
 
 ## Configuration and state
 
-The node reads `diorama.io/v1alpha1` configuration and combines defaults, file
+The node reads `ryd.io/v1alpha1` configuration and combines defaults, file
 settings, environment variables, and command-line flags. Configuration controls
 the runtime, networking, storage, and optional components. See
 [configuration inspection](development.md#inspect-configuration) for precedence
 and the default file location.
 
-A container deployment keeps node state under `/var/lib/diorama` in its data
+A container deployment keeps node state under `/var/lib/ryd` in its data
 volume. This includes cluster credentials and persistent state. The container
 image and node data have separate lifecycles: stopping a container retains its
 volume.

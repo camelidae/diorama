@@ -1,6 +1,6 @@
 # Project scope
 
-diorama develops a Kubernetes runtime for single-host deployments and multi-node
+ryd develops a Kubernetes runtime for single-host deployments and multi-node
 clusters. Its scope includes cluster APIs and controllers, durable state,
 workload execution, networking, storage, and node lifecycle management.
 
@@ -19,7 +19,7 @@ Use [Installation](installation.md) for release-specific behavior and
 ## Platforms
 
 The published-assets column refers to
-[v0.1.3](https://github.com/geoffsee/diorama/releases/tag/v0.1.3).
+[v0.1.3](https://github.com/heimsbru/ryd/releases/tag/v0.1.3).
 Select binaries from the release you intend to install.
 
 | Platform | Published in v0.1.3 | Broader target |
@@ -30,14 +30,14 @@ Select binaries from the release you intend to install.
 | Native Windows | No | Outside current scope |
 
 The broader Linux target matrix includes glibc and musl. Targets describe intended
-coverage, not available artifacts. The [asset catalog](../crates/diorama-assets/CATALOG.md)
+coverage, not available artifacts. The [asset catalog](../crates/ryd-assets/CATALOG.md)
 records the detailed matrix and packaging requirements.
 
 ## Optional runtime features
 
 When a connected CRI advertises `wasmtime`, the node registers that RuntimeClass
 and bootstraps the embedded in-cluster OCI registry used by
-`dioramactl wasm deploy`. Without that handler, WASI workloads and the registry
+`rydctl wasm deploy`. Without that handler, WASI workloads and the registry
 bootstrap are skipped. Details are in
 [Architecture](architecture.md#workload-execution) and
 [WASI 0.3](../container/wasip3/README.md).

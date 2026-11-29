@@ -1,4 +1,4 @@
-export type BinaryName = "diorama" | "dioramactl" | "oci-cri";
+export type BinaryName = "ryd" | "rydctl" | "oci-cri";
 
 export {
   buildRuntimeEnv,

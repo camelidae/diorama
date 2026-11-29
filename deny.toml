@@ -68,7 +68,7 @@ unknown-registry = "deny"
 unknown-git = "deny"
 allow-registry = ["https://github.com/rust-lang/crates.io-index"]
 # The optional managed CRI adapter pins the reviewed upstream runtime revision.
-allow-git = ["https://github.com/camelidae/oci-lib"]
+allow-git = ["https://github.com/heimsbru/oci-lib"]
 
 [licenses]
 confidence-threshold = 0.93

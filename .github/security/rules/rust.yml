@@ -1,15 +1,15 @@
 rules:
-  - id: diorama-invalid-tls-certificates
+  - id: ryd-invalid-tls-certificates
     languages: [rust]
     severity: ERROR
     message: Keep TLS certificate verification enabled; configure the trusted CA instead.
     pattern: $CLIENT.danger_accept_invalid_certs(true)
-  - id: diorama-invalid-tls-hostnames
+  - id: ryd-invalid-tls-hostnames
     languages: [rust]
     severity: ERROR
     message: Keep TLS hostname verification enabled; correct the endpoint or certificate SANs.
     pattern: $CLIENT.danger_accept_invalid_hostnames(true)
-  - id: diorama-native-tls-verification
+  - id: ryd-native-tls-verification
     languages: [rust]
     severity: ERROR
     message: Keep TLS peer and hostname verification enabled.
@@ -17,7 +17,7 @@ rules:
       - pattern: $CLIENT.set_verify(openssl::ssl::SslVerifyMode::NONE)
       - pattern: $CLIENT.ssl_verify_peer(false)
       - pattern: $CLIENT.ssl_verify_host(false)
-  - id: diorama-weak-hash
+  - id: ryd-weak-hash
     languages: [rust]
     severity: WARNING
     message: Review MD5/SHA-1 use; use a modern digest for security-sensitive identities and integrity.
@@ -26,7 +26,7 @@ rules:
       - pattern: md5::Md5::new(...)
       - pattern: sha1::Sha1::new(...)
       - pattern: sha1::Sha1::digest(...)
-  - id: diorama-formatted-shell-command
+  - id: ryd-formatted-shell-command
     languages: [rust]
     severity: WARNING
     message: Pass executable arguments separately instead of interpolating a shell command.

@@ -4,7 +4,7 @@ cargo-features = ["codegen-backend"]
 resolver = "3"
 members = ["crates/*"]
 exclude = ["vendor/saphyr-parser", "vendor/datagram-socket"]
-default-members = ["crates/diorama-kube"]
+default-members = ["crates/ryd-kube"]
 
 [workspace.package]
 version = "0.1.0"

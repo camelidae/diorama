@@ -1,5 +1,5 @@
 #!/bin/sh
-# Build static musl release binaries (diorama, dioramactl, diorama-addon)
+# Build static musl release binaries (ryd, rydctl, ryd-addon)
 # using pinned Zig 0.17.0 as the C/C++ compiler, linker, and archiver.
 set -eu
 
@@ -145,7 +145,7 @@ export "CARGO_TARGET_${target_upper}_RUSTFLAGS=-C link-self-contained=no"
 
 cd "$root"
 exec cargo build --locked --profile dist \
-    -p diorama \
-    -p dioramactl \
-    -p diorama-addon \
+    -p ryd \
+    -p rydctl \
+    -p ryd-addon \
     --target "$target"

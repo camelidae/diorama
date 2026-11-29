@@ -68,13 +68,13 @@ jobs:
         with:
           cache-key: dist
       - name: Build ship binaries
-        run: cargo build --locked --profile dist -p diorama -p dioramactl
+        run: cargo build --locked --profile dist -p ryd -p rydctl
       - name: Upload ship binaries
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: dist-binaries-${{ github.run_id }}
           path: |
-            target/dist/diorama
-            target/dist/dioramactl
+            target/dist/ryd
+            target/dist/rydctl
           if-no-files-found: error
           retention-days: 14

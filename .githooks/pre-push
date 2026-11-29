@@ -22,5 +22,5 @@ run() {
 run cargo lint
 run cargo test-ci
 run cargo test --locked --workspace --doc --all-features
-run cargo run --locked -p diorama-dev --bin diorama-language-policy
+run cargo run --locked -p ryd-dev --bin ryd-language-policy
 run cargo deny check

@@ -9,7 +9,7 @@ spec:
   restartPolicy: Always
   containers:
     - name: registry
-      image: localhost/diorama-oci-registry:dev
+      image: localhost/ryd-oci-registry:dev
       imagePullPolicy: Never
       ports:
         - name: registry

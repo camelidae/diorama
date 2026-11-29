@@ -1,0 +1,5 @@
+FROM scratch
+COPY ryd-dashboard /ryd-dashboard
+EXPOSE 8080
+USER 65532:65532
+ENTRYPOINT ["/ryd-dashboard"]

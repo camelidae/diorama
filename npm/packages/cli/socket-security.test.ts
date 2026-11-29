@@ -18,14 +18,14 @@ import {
   validateCriSocketPath,
 } from "./resolve.js";
 
-describe("@diorama/cli CRI Unix socket security validations", () => {
+describe("@ryd/cli CRI Unix socket security validations", () => {
   let testRoot: string;
   const currentUid =
     typeof process.getuid === "function" ? process.getuid() : 0;
 
   beforeEach(() => {
     testRoot = mkdtempSync(
-      join(realpathSync(tmpdir()), "diorama-socket-sec-test-"),
+      join(realpathSync(tmpdir()), "ryd-socket-sec-test-"),
     );
     chmodSync(testRoot, 0o700);
   });
@@ -303,78 +303,78 @@ describe("@diorama/cli CRI Unix socket security validations", () => {
   });
 
   describe("runBinary integration with socket security checks", () => {
-    test("rejects relative socket path in DIORAMA_OCI_CRI_SOCKET", () => {
-      const oldEnv = process.env.DIORAMA_OCI_CRI_SOCKET;
-      process.env.DIORAMA_OCI_CRI_SOCKET = "relative/path/socket.sock";
+    test("rejects relative socket path in RYD_OCI_CRI_SOCKET", () => {
+      const oldEnv = process.env.RYD_OCI_CRI_SOCKET;
+      process.env.RYD_OCI_CRI_SOCKET = "relative/path/socket.sock";
       try {
-        expect(() => runBinary("diorama", [])).toThrow(/absolute path/);
+        expect(() => runBinary("ryd", [])).toThrow(/absolute path/);
       } finally {
         if (oldEnv === undefined) {
-          delete process.env.DIORAMA_OCI_CRI_SOCKET;
+          delete process.env.RYD_OCI_CRI_SOCKET;
         } else {
-          process.env.DIORAMA_OCI_CRI_SOCKET = oldEnv;
+          process.env.RYD_OCI_CRI_SOCKET = oldEnv;
         }
       }
     });
 
-    test("rejects world-writable temporary directory in DIORAMA_OCI_CRI_SOCKET", () => {
-      const oldEnv = process.env.DIORAMA_OCI_CRI_SOCKET;
-      process.env.DIORAMA_OCI_CRI_SOCKET = "/tmp/malicious.sock";
+    test("rejects world-writable temporary directory in RYD_OCI_CRI_SOCKET", () => {
+      const oldEnv = process.env.RYD_OCI_CRI_SOCKET;
+      process.env.RYD_OCI_CRI_SOCKET = "/tmp/malicious.sock";
       try {
-        expect(() => runBinary("diorama", [])).toThrow(
+        expect(() => runBinary("ryd", [])).toThrow(
           /world-writable directory/,
         );
       } finally {
         if (oldEnv === undefined) {
-          delete process.env.DIORAMA_OCI_CRI_SOCKET;
+          delete process.env.RYD_OCI_CRI_SOCKET;
         } else {
-          process.env.DIORAMA_OCI_CRI_SOCKET = oldEnv;
+          process.env.RYD_OCI_CRI_SOCKET = oldEnv;
         }
       }
     });
 
     test("skips socket preparation and validation on read-only invocations", () => {
-      const oldEnv = process.env.DIORAMA_OCI_CRI_SOCKET;
-      process.env.DIORAMA_OCI_CRI_SOCKET = "/tmp/should-be-ignored-on-readonly.sock";
+      const oldEnv = process.env.RYD_OCI_CRI_SOCKET;
+      process.env.RYD_OCI_CRI_SOCKET = "/tmp/should-be-ignored-on-readonly.sock";
       try {
         // Does not throw world-writable error; proceeds to binary resolution
-        expect(() => runBinary("diorama", ["--version"])).toThrow(
+        expect(() => runBinary("ryd", ["--version"])).toThrow(
           /Unsupported platform/,
         );
       } finally {
         if (oldEnv === undefined) {
-          delete process.env.DIORAMA_OCI_CRI_SOCKET;
+          delete process.env.RYD_OCI_CRI_SOCKET;
         } else {
-          process.env.DIORAMA_OCI_CRI_SOCKET = oldEnv;
+          process.env.RYD_OCI_CRI_SOCKET = oldEnv;
         }
       }
     });
 
     test("skips socket preparation when explicit container runtime is specified", () => {
-      const oldEnv = process.env.DIORAMA_OCI_CRI_SOCKET;
-      process.env.DIORAMA_OCI_CRI_SOCKET = "/tmp/should-be-ignored-on-explicit-runtime.sock";
+      const oldEnv = process.env.RYD_OCI_CRI_SOCKET;
+      process.env.RYD_OCI_CRI_SOCKET = "/tmp/should-be-ignored-on-explicit-runtime.sock";
       try {
         expect(() =>
-          runBinary("diorama", ["--container-runtime=containerd"]),
+          runBinary("ryd", ["--container-runtime=containerd"]),
         ).toThrow(/Unsupported platform/);
       } finally {
         if (oldEnv === undefined) {
-          delete process.env.DIORAMA_OCI_CRI_SOCKET;
+          delete process.env.RYD_OCI_CRI_SOCKET;
         } else {
-          process.env.DIORAMA_OCI_CRI_SOCKET = oldEnv;
+          process.env.RYD_OCI_CRI_SOCKET = oldEnv;
         }
       }
     });
 
     test("prepares socket directory with mode 0700 when runBinary initializes CRI daemon", () => {
-      const oldEnv = process.env.DIORAMA_OCI_CRI_SOCKET;
+      const oldEnv = process.env.RYD_OCI_CRI_SOCKET;
       const targetDir = join(testRoot, "runbinary-cri-dir");
       const socketPath = join(targetDir, "oci-cri.sock");
-      process.env.DIORAMA_OCI_CRI_SOCKET = socketPath;
+      process.env.RYD_OCI_CRI_SOCKET = socketPath;
       try {
         // Will attempt to prepare socket dir, then fail on resolveBinaryPath or ociCriBin on darwin
         try {
-          runBinary("diorama", []);
+          runBinary("ryd", []);
         } catch {
           // Expected on unsupported host platform darwin
         }
@@ -383,9 +383,9 @@ describe("@diorama/cli CRI Unix socket security validations", () => {
         expect(stat.mode & 0o777).toBe(0o700);
       } finally {
         if (oldEnv === undefined) {
-          delete process.env.DIORAMA_OCI_CRI_SOCKET;
+          delete process.env.RYD_OCI_CRI_SOCKET;
         } else {
-          process.env.DIORAMA_OCI_CRI_SOCKET = oldEnv;
+          process.env.RYD_OCI_CRI_SOCKET = oldEnv;
         }
       }
     });

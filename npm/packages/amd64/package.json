@@ -1,20 +1,20 @@
 {
-  "name": "@diorama/amd64",
+  "name": "@ryd/amd64",
   "version": "0.1.0",
-  "description": "Linux x86_64 (amd64) native binaries for diorama and dioramactl",
+  "description": "Linux x86_64 (amd64) native binaries for ryd and rydctl",
   "license": "Apache-2.0",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/camelidae/diorama.git",
+    "url": "git+https://github.com/heimsbru/ryd.git",
     "directory": "npm/packages/amd64"
   },
-  "homepage": "https://github.com/camelidae/diorama#readme",
+  "homepage": "https://github.com/heimsbru/ryd#readme",
   "bugs": {
-    "url": "https://github.com/camelidae/diorama/issues"
+    "url": "https://github.com/heimsbru/ryd/issues"
   },
   "keywords": [
-    "diorama",
-    "dioramactl",
+    "ryd",
+    "rydctl",
     "kubernetes",
     "k8s",
     "linux",
@@ -31,8 +31,8 @@
   "files": [
     "README.md",
     "index.js",
-    "bin/diorama",
-    "bin/dioramactl",
+    "bin/ryd",
+    "bin/rydctl",
     "bin/oci-cri"
   ],
   "publishConfig": {

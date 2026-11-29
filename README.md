@@ -1,9 +1,9 @@
-# diorama
+# ryd
 
-diorama brings Kubernetes cluster services, workload execution, networking, and
+ryd brings Kubernetes cluster services, workload execution, networking, and
 storage into a Rust runtime. It includes an API server, controllers, an embedded
 datastore, and kubelet functionality, with CRI integration for container engines.
-The companion `dioramactl` CLI manages installation, offline bundles, and upgrades.
+The companion `rydctl` CLI manages installation, offline bundles, and upgrades.
 
 Start on one Linux host or explore controller and worker joins across multiple
 nodes. The project is under active development; see [project scope](docs/scope.md)
@@ -32,8 +32,8 @@ and options for macOS users. Git and Rust are only needed for
 ## Contributing
 
 See the [Contributor Guide](CONTRIBUTING.md). Use
-[GitHub issues](https://github.com/geoffsee/diorama/issues) for bugs, questions,
-and proposals, and [pull requests](https://github.com/geoffsee/diorama/pulls) for
+[GitHub issues](https://github.com/heimsbru/ryd/issues) for bugs, questions,
+and proposals, and [pull requests](https://github.com/heimsbru/ryd/pulls) for
 contributions.
 
 ## License and conduct

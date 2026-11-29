@@ -7,17 +7,17 @@ RUN apt-get update \
         fuse-overlayfs libseccomp2 libsystemd0 libyajl2 \
     && rm -rf /var/lib/apt/lists/*
 
-# Prepared from checksum-pinned upstream binaries, plus this release's diorama.
+# Prepared from checksum-pinned upstream binaries, plus this release's ryd.
 COPY --chmod=755 bin/ /usr/local/bin/
 COPY --chmod=755 cni/bin/ /usr/libexec/cni/
 # These archives must survive a fresh data volume; the entrypoint copies them in.
 COPY images/coredns.tar.gz images/pause.tar.gz images/local-path-provisioner.tar.gz \
      images/busybox.tar.gz \
-     /usr/local/share/diorama/images/
-COPY --chmod=755 entrypoint.sh /usr/local/bin/diorama-entrypoint
+     /usr/local/share/ryd/images/
+COPY --chmod=755 entrypoint.sh /usr/local/bin/ryd-entrypoint
 
-VOLUME ["/var/lib/diorama"]
+VOLUME ["/var/lib/ryd"]
 EXPOSE 6443 10250
 STOPSIGNAL SIGTERM
-ENTRYPOINT ["/usr/local/bin/diorama-entrypoint"]
+ENTRYPOINT ["/usr/local/bin/ryd-entrypoint"]
 CMD ["--container-mode"]

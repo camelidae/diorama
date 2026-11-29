@@ -47,7 +47,7 @@ jobs:
       - name: Install the release target
         run: rustup target add ${{ matrix.target }}
       - name: Build ship binaries
-        run: cargo build --locked --profile dist -p diorama -p dioramactl --target ${{ matrix.target }}
+        run: cargo build --locked --profile dist -p ryd -p rydctl --target ${{ matrix.target }}
       - name: Build static musl binaries and add-on installer
         run: |
           sudo apt-get update
@@ -58,13 +58,13 @@ jobs:
         run: |
           assets_dir="$RUNNER_TEMP/release-assets"
           printf 'ASSETS_DIR=%s\n' "$assets_dir" >> "$GITHUB_ENV"
-          CARGO_PROFILE_DEV_CODEGEN_BACKEND=llvm cargo build --locked -p diorama-dev --bin diorama-release-bundle
-          target/debug/diorama-release-bundle prepare "$BUNDLE_ARCH" "$assets_dir"
+          CARGO_PROFILE_DEV_CODEGEN_BACKEND=llvm cargo build --locked -p ryd-dev --bin ryd-release-bundle
+          target/debug/ryd-release-bundle prepare "$BUNDLE_ARCH" "$assets_dir"
       - name: Build the static WASI runtime and upstream containerd
         run: |
           docker build --platform "linux/$BUNDLE_ARCH" \
-            --file container/wasip3/Dockerfile --tag diorama-runtimes:build .
-          runtime_container=$(docker create diorama-runtimes:build /bin/ctr)
+            --file container/wasip3/Dockerfile --tag ryd-runtimes:build .
+          runtime_container=$(docker create ryd-runtimes:build /bin/ctr)
           docker cp "$runtime_container:/bin/." "$ASSETS_DIR/bin/"
           docker rm "$runtime_container"
       - name: Start local OCI registry
@@ -89,47 +89,47 @@ jobs:
           exit 1
       - name: Build minimal storage and self-installing add-on images
         run: |
-          target/debug/diorama-release-bundle build-images "$RELEASE_VERSION" "$BUNDLE_ARCH" \
-            "target/${{ matrix.addon_target }}/dist/diorama-addon" "$ASSETS_DIR" docker localhost:5000
-      - name: Build and export the offline diorama image
+          target/debug/ryd-release-bundle build-images "$RELEASE_VERSION" "$BUNDLE_ARCH" \
+            "target/${{ matrix.addon_target }}/dist/ryd-addon" "$ASSETS_DIR" docker localhost:5000
+      - name: Build and export the offline ryd image
         run: |
-          install -m 0755 "$BINARY_DIR/diorama" "$ASSETS_DIR/bin/diorama"
-          install -m 0755 "$BINARY_DIR/dioramactl" "$ASSETS_DIR/bin/dioramactl"
+          install -m 0755 "$BINARY_DIR/ryd" "$ASSETS_DIR/bin/ryd"
+          install -m 0755 "$BINARY_DIR/rydctl" "$ASSETS_DIR/bin/rydctl"
           install -m 0755 container/entrypoint.sh "$ASSETS_DIR/entrypoint.sh"
-          local_image="localhost:5000/diorama:$RELEASE_VERSION"
+          local_image="localhost:5000/ryd:$RELEASE_VERSION"
           docker build --platform "linux/$BUNDLE_ARCH" \
             --file container/Dockerfile.release --tag "$local_image" "$ASSETS_DIR"
           docker push "$local_image"
           "$ASSETS_DIR/tools/crane" mutate --insecure --platform "linux/$BUNDLE_ARCH" \
-            --tag "ghcr.io/geoffsee/diorama:$RELEASE_VERSION" \
-            --output "$RUNNER_TEMP/diorama-image.tar" "$local_image"
-          gzip -n -c "$RUNNER_TEMP/diorama-image.tar" > "$ASSETS_DIR/images/diorama.tar.gz"
+            --tag "ghcr.io/heimsbru/ryd:$RELEASE_VERSION" \
+            --output "$RUNNER_TEMP/ryd-image.tar" "$local_image"
+          gzip -n -c "$RUNNER_TEMP/ryd-image.tar" > "$ASSETS_DIR/images/ryd.tar.gz"
       - name: Package and verify both core formats and add-on packs
         run: |
           for kind in host container portainer-agent d2k; do
-            target/debug/diorama-release-bundle package "$kind" "$RELEASE_VERSION" "$BUNDLE_ARCH" \
+            target/debug/ryd-release-bundle package "$kind" "$RELEASE_VERSION" "$BUNDLE_ARCH" \
               "$BINARY_DIR" "$ASSETS_DIR" dist
           done
-          bundle="$PWD/dist/diorama-$RELEASE_VERSION-linux-$BUNDLE_ARCH-host-offline.tar.gz"
+          bundle="$PWD/dist/ryd-$RELEASE_VERSION-linux-$BUNDLE_ARCH-host-offline.tar.gz"
           installed="$RUNNER_TEMP/offline-install"
-          sudo unshare --net "$BINARY_DIR/dioramactl" install \
+          sudo unshare --net "$BINARY_DIR/rydctl" install \
             --offline-install="$bundle" --path="$installed"
-          cmp "$BINARY_DIR/diorama" "$installed/bin/diorama"
+          cmp "$BINARY_DIR/ryd" "$installed/bin/ryd"
           test -x "$installed/bin/containerd-shim-wasmtime-v1"
           "$installed/bin/containerd-shim-wasmtime-v1" -v
-          "$installed/bin/dioramactl" version
-          test ! -e "$installed/images/diorama.tar.gz"
+          "$installed/bin/rydctl" version
+          test ! -e "$installed/images/ryd.tar.gz"
           test ! -e "$installed/images/portainer-agent.tar.gz"
           test ! -e "$installed/images/d2k.tar.gz"
-          docker load --input "$ASSETS_DIR/images/diorama.tar.gz"
+          docker load --input "$ASSETS_DIR/images/ryd.tar.gz"
           docker run --rm --network=none --tmpfs /offline --entrypoint /bin/sh \
-            "ghcr.io/geoffsee/diorama:$RELEASE_VERSION" -c '
-              diorama-entrypoint --path=/offline/node --version &&
+            "ghcr.io/heimsbru/ryd:$RELEASE_VERSION" -c '
+              ryd-entrypoint --path=/offline/node --version &&
               test -x /offline/node/bin/containerd &&
               test -x /offline/node/bin/containerd-shim-wasmtime-v1 &&
               test -x /offline/node/bin/ctr &&
               test -x /offline/node/cni/bin/bridge &&
-              command -v dioramactl &&
+              command -v rydctl &&
               for image in coredns pause local-path-provisioner busybox; do
                 test -s "/offline/node/images/$image.tar.gz" || exit 1
               done'
@@ -143,8 +143,8 @@ jobs:
           printf '%s  %s\n' "$(cat "$kubectl.sha256")" "$kubectl" | sha256sum --check --strict
           chmod +x "$kubectl"
           for mode in host container; do
-            bash container/verify-offline.sh "ghcr.io/geoffsee/diorama:$RELEASE_VERSION" \
-              "$PWD/dist" "$RELEASE_VERSION" "$BUNDLE_ARCH" "$BINARY_DIR/dioramactl" "$kubectl" "$mode"
+            bash container/verify-offline.sh "ghcr.io/heimsbru/ryd:$RELEASE_VERSION" \
+              "$PWD/dist" "$RELEASE_VERSION" "$BUNDLE_ARCH" "$BINARY_DIR/rydctl" "$kubectl" "$mode"
           done
       - name: Build and verify the slim GHCR container image
         env:
@@ -152,38 +152,38 @@ jobs:
         run: |
           ghcr_ctx="$RUNNER_TEMP/ghcr-context"
           mkdir -p "$ghcr_ctx/dist" "$ghcr_ctx/container" ghcr-image
-          install -m 0755 "target/${{ matrix.addon_target }}/dist/diorama" "$ghcr_ctx/dist/diorama"
-          install -m 0755 "target/${{ matrix.addon_target }}/dist/dioramactl" "$ghcr_ctx/dist/dioramactl"
+          install -m 0755 "target/${{ matrix.addon_target }}/dist/ryd" "$ghcr_ctx/dist/ryd"
+          install -m 0755 "target/${{ matrix.addon_target }}/dist/rydctl" "$ghcr_ctx/dist/rydctl"
           install -m 0755 container/entrypoint.sh "$ghcr_ctx/container/entrypoint.sh"
           cp container/Dockerfile "$ghcr_ctx/container/Dockerfile"
           cp -R container/wasip3 "$ghcr_ctx/container/wasip3"
-          local_ghcr="localhost:5000/diorama-ghcr:$RELEASE_VERSION"
+          local_ghcr="localhost:5000/ryd-ghcr:$RELEASE_VERSION"
           docker build --platform "linux/$BUNDLE_ARCH" \
             --file "$ghcr_ctx/container/Dockerfile" --tag "$local_ghcr" "$ghcr_ctx"
           docker run --rm --network=none --tmpfs /offline --entrypoint /bin/sh \
             "$local_ghcr" -c '
-              diorama-entrypoint --path=/offline/node --version &&
+              ryd-entrypoint --path=/offline/node --version &&
               test -x /offline/node/bin/containerd &&
               test -x /offline/node/bin/containerd-shim-wasmtime-v1 &&
               test -x /offline/node/bin/crun &&
               test -x /offline/node/cni/bin/bridge &&
-              command -v dioramactl'
+              command -v rydctl'
           docker push "$local_ghcr"
           "$ASSETS_DIR/tools/crane" mutate --insecure --platform "linux/$BUNDLE_ARCH" \
             --tag "ghcr.io/${REPOSITORY,,}:$RELEASE_VERSION" \
-            --output "ghcr-image/diorama-$BUNDLE_ARCH.tar" "$local_ghcr"
+            --output "ghcr-image/ryd-$BUNDLE_ARCH.tar" "$local_ghcr"
       - name: Package binaries
         run: |
           mkdir -p dist
           src="$BINARY_DIR"
-          install -m 0755 "$src/diorama" "dist/diorama-linux-${{ matrix.arch }}"
-          install -m 0755 "$src/dioramactl" "dist/dioramactl-linux-${{ matrix.arch }}"
+          install -m 0755 "$src/ryd" "dist/ryd-linux-${{ matrix.arch }}"
+          install -m 0755 "$src/rydctl" "dist/rydctl-linux-${{ matrix.arch }}"
           if [ "${{ matrix.arch }}" = "aarch64" ]; then
-            install -m 0755 "$src/diorama" dist/diorama-linux-arm64
-            install -m 0755 "$src/dioramactl" dist/dioramactl-linux-arm64
+            install -m 0755 "$src/ryd" dist/ryd-linux-arm64
+            install -m 0755 "$src/rydctl" dist/rydctl-linux-arm64
           else
-            install -m 0755 "$src/diorama" dist/diorama-linux-amd64
-            install -m 0755 "$src/dioramactl" dist/dioramactl-linux-amd64
+            install -m 0755 "$src/ryd" dist/ryd-linux-amd64
+            install -m 0755 "$src/rydctl" dist/rydctl-linux-amd64
           fi
           checksums="$RUNNER_TEMP/SHA256SUMS-${{ matrix.arch }}"
           (cd dist && sha256sum ./*) > "$checksums"
@@ -253,7 +253,7 @@ jobs:
           tag="${GITHUB_REF#refs/tags/}"
           printf '%s\n' "$GH_TOKEN" | "$crane" auth login ghcr.io -u "$ACTOR" --password-stdin
           for arch in amd64 arm64; do
-            "$crane" push "ghcr-images/diorama-$arch.tar" "$image:$tag-$arch"
+            "$crane" push "ghcr-images/ryd-$arch.tar" "$image:$tag-$arch"
           done
           "$crane" index append \
             -m "$image:$tag-amd64" \
@@ -263,7 +263,7 @@ jobs:
             *-*) ;;
             *) "$crane" tag "$image:$tag" latest ;;
           esac
-      - name: Publish npm packages (@diorama/*)
+      - name: Publish npm packages (@ryd/*)
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends upx-ucl unzip

@@ -1,33 +1,33 @@
-# diorama runtime image. The binary is built on the host so a code change
+# ryd runtime image. The binary is built on the host so a code change
 # does not recompile inside Podman. See container/dev-image.sh.
 #
 #   container/dev-image.sh
 #
 # A machine with no Rust toolchain can still compile in the image:
-#   podman build --ignorefile container/.dockerignore -f container/Dockerfile.source -t diorama .
+#   podman build --ignorefile container/.dockerignore -f container/Dockerfile.source -t ryd .
 #
 # Run:
 #   podman run -d --privileged \
-#     --hostname diorama \
+#     --hostname ryd \
 #     --security-opt seccomp=unconfined \
 #     --security-opt apparmor=unconfined \
 #     --tmpfs /tmp --tmpfs /run \
 #     -v /lib/modules:/lib/modules:ro \
-#     -v diorama-data:/var/lib/diorama \
+#     -v ryd-data:/var/lib/ryd \
 #     -p 6443:6443 \
-#     --name diorama \
-#     localhost/diorama:latest
+#     --name ryd \
+#     localhost/ryd:latest
 #
 # Drop the apparmor option on a host that has no AppArmor.
 # The same flags work with docker. Reuse the named volume between
 # restarts so PKI and images survive a binary swap.
 #
 # Kubeconfig:
-#   podman exec diorama cat /var/lib/diorama/pki/admin.kubeconfig > kubeconfig.yaml
+#   podman exec ryd cat /var/lib/ryd/pki/admin.kubeconfig > kubeconfig.yaml
 #   Rewrite that file's server address to https://127.0.0.1:6443.
 #
 # Stop:
-#   podman stop diorama && podman rm diorama
+#   podman stop ryd && podman rm ryd
 
 FROM golang:1.27.2-alpine AS containerd
 RUN apk add --no-cache make git curl patch
@@ -66,23 +66,23 @@ RUN printf '%s\n' \
             *) rm -f "$bin" ;; \
         esac; \
     done \
-    && mkdir -p /var/lib/diorama /opt/cni/bin \
+    && mkdir -p /var/lib/ryd /opt/cni/bin \
     && for plugin in bridge host-local portmap loopback; do \
         ln -sfn "/usr/libexec/cni/$plugin" "/opt/cni/bin/$plugin"; \
     done
 
-COPY --chmod=755 dist/diorama /usr/local/bin/diorama
-COPY --chmod=755 dist/dioramactl /usr/local/bin/dioramactl
+COPY --chmod=755 dist/ryd /usr/local/bin/ryd
+COPY --chmod=755 dist/rydctl /usr/local/bin/rydctl
 COPY --from=wasip3 /out/containerd-shim-wasmtime-v1 /usr/local/bin/containerd-shim-wasmtime-v1
 COPY --from=containerd /out/ /usr/local/bin/
 
-COPY --chmod=755 container/entrypoint.sh /usr/local/bin/diorama-entrypoint
+COPY --chmod=755 container/entrypoint.sh /usr/local/bin/ryd-entrypoint
 
-VOLUME ["/var/lib/diorama"]
+VOLUME ["/var/lib/ryd"]
 
 EXPOSE 6443 10250
 
 STOPSIGNAL SIGTERM
 
-ENTRYPOINT ["/usr/local/bin/diorama-entrypoint"]
+ENTRYPOINT ["/usr/local/bin/ryd-entrypoint"]
 CMD ["--container-mode"]

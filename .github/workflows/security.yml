@@ -37,7 +37,7 @@ jobs:
           cache-key: security
       - name: Install locked CLI tools
         env:
-          TOOL_DIRECTORY: ${{ runner.temp }}/diorama-security-tools
+          TOOL_DIRECTORY: ${{ runner.temp }}/ryd-security-tools
         run: |
           mkdir -p "$TOOL_DIRECTORY"
           curl --fail --location --proto '=https' --tlsv1.2 \
@@ -48,4 +48,4 @@ jobs:
           tar -xzf "$TOOL_DIRECTORY/zizmor.tar.gz" -C "$TOOL_DIRECTORY" zizmor
           printf '%s\n' "$TOOL_DIRECTORY" >> "$GITHUB_PATH"
       - name: Run local security checks
-        run: cargo run --locked -p diorama-dev --bin diorama-security
+        run: cargo run --locked -p ryd-dev --bin ryd-security

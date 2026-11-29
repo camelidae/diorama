@@ -1,4 +1,4 @@
-# Full image build that compiles diorama inside the build container.
+# Full image build that compiles ryd inside the build container.
 # The everyday loop is container/Dockerfile plus container/dev-image.sh, which
 # copies a host incremental binary and skips this compile.
 
@@ -42,10 +42,10 @@ RUN set -eu; \
     rustup target add "$target"; \
     cc_var=CC_$(printf '%s' "$target" | tr '-' '_'); \
     export "$cc_var=musl-gcc"; \
-    cargo build --locked --profile dist --target "$target" -p diorama -p dioramactl; \
+    cargo build --locked --profile dist --target "$target" -p ryd -p rydctl; \
     mkdir -p /out; \
-    cp "target/$target/dist/diorama" /out/diorama; \
-    cp "target/$target/dist/dioramactl" /out/dioramactl
+    cp "target/$target/dist/ryd" /out/ryd; \
+    cp "target/$target/dist/rydctl" /out/rydctl
 
 FROM alpine:3.22
 
@@ -71,23 +71,23 @@ RUN printf '%s\n' \
             *) rm -f "$bin" ;; \
         esac; \
     done \
-    && mkdir -p /var/lib/diorama /opt/cni/bin \
+    && mkdir -p /var/lib/ryd /opt/cni/bin \
     && for plugin in bridge host-local portmap loopback; do \
         ln -sfn "/usr/libexec/cni/$plugin" "/opt/cni/bin/$plugin"; \
     done
 
-COPY --from=build --chmod=755 /out/diorama /usr/local/bin/diorama
-COPY --from=build --chmod=755 /out/dioramactl /usr/local/bin/dioramactl
+COPY --from=build --chmod=755 /out/ryd /usr/local/bin/ryd
+COPY --from=build --chmod=755 /out/rydctl /usr/local/bin/rydctl
 COPY --from=wasip3 /out/containerd-shim-wasmtime-v1 /usr/local/bin/containerd-shim-wasmtime-v1
 COPY --from=containerd /out/ /usr/local/bin/
 
-COPY --chmod=755 container/entrypoint.sh /usr/local/bin/diorama-entrypoint
+COPY --chmod=755 container/entrypoint.sh /usr/local/bin/ryd-entrypoint
 
-VOLUME ["/var/lib/diorama"]
+VOLUME ["/var/lib/ryd"]
 
 EXPOSE 6443 10250
 
 STOPSIGNAL SIGTERM
 
-ENTRYPOINT ["/usr/local/bin/diorama-entrypoint"]
+ENTRYPOINT ["/usr/local/bin/ryd-entrypoint"]
 CMD ["--container-mode"]

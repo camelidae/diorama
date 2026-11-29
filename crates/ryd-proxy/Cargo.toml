@@ -1,0 +1,32 @@
+[package]
+name = "ryd-proxy"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+autotests = false
+
+[dependencies]
+async-trait = "=0.1.89"
+http = "=1.5.0"
+ryd-apiserver = { version = "=0.1.0", path = "../ryd-apiserver" }
+ryd-network = { version = "=0.1.0", path = "../ryd-network" }
+ryd-supervisor = { version = "=0.1.0", path = "../ryd-supervisor" }
+serde = { version = "=1.0.229", features = ["derive"] }
+serde_json = "=1.0.151"
+tempfile = "=3.27.0"
+thiserror = "=2.0.18"
+tokio = { version = "=1.54.1", features = ["rt", "macros", "sync", "time", "net", "io-util", "fs"] }
+tracing = "=0.1.44"
+
+[dev-dependencies]
+ryd-datastore = { version = "=0.1.0", path = "../ryd-datastore" }
+ryd-pki = { version = "=0.1.0", path = "../ryd-pki" }
+tokio = { version = "=1.54.1", features = ["test-util", "rt-multi-thread"] }
+
+[lints]
+workspace = true
+
+[[test]]
+name = "suite"
+path = "tests/suite.rs"

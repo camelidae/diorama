@@ -7,7 +7,7 @@ spec:
   restartPolicy: Never
   containers:
     - name: probe
-      image: localhost/diorama-p3-probe:dev
+      image: localhost/ryd-p3-probe:dev
       imagePullPolicy: Never
       args: [hello, from-pod]
       env:
