@@ -52,7 +52,6 @@ locked payload. Versions and source revisions alone do not satisfy that requirem
 | kube-controller-manager | officialKubernetes v1.35.7 | supervised, every node target | identity ELF (initial transport policy) | no production executable pin in reviewed repository; R1 |
 | kubelet | officialKubernetes v1.35.7 | supervised, every node target | identity ELF (initial transport policy) | no production executable pin; R1 |
 | kube-proxy | officialKubernetes v1.35.7 | supervised, every node target | identity ELF (initial transport policy) | no production executable pin; R1 |
-| kine | v0.16.3, SQLite enabled | supervised datastore, every node target | identity ELF (initial transport policy) | raw amd64/arm64 sha256 only; incomplete size/compression/ABI/SQLite closure; R1,R3 |
 | containerd | official v2.2.5 | managed-runtime service | identity ELF (initial transport policy) | source revision exists in generation inventory; no production payload lock; R1,G1 |
 | containerd-shim-runc-v2 | matching official v2.2.5 | managed-runtime child dependency | zstd ELF, baseline | no production payload lock; G1,G2,R1 |
 | crun |1.26|managed OCI runtime|zstd ELF, baseline|no production payload lock; ARMv7 source recipe is glibc; G1,G2,G10|
@@ -68,14 +67,9 @@ locked payload. Versions and source revisions alone do not satisfy that requirem
 | image-portainer-agent |docker.io/portainer/agent:lts|offline default-agent bundle except RISC-V; activation only enabled default agent|gzip image archive|mutable tag unresolved; custom references are separate acquisition obligations; G3,G6|
 | image-d2k |docker.io/portainer/d2k:1.2.3|offline bundle only amd64/arm64; activation conditional|gzip image archive|per-platform pins missing; G3,G6|
 
-There are 13 retained executable roles and six workload-image roles in the complete
-accepted dependency catalog. Reusing identical payload bytes across libc variants
-is allowed only after proving compatible ABI; this count is not a demand to duplicate
-identical bytes. Host `fuse-overlayfs` is externally provided, not a fourteenth
-bundled executable. SQLite is linked/dependency closure of Kine, not a separate
-runtime command or newly selected Rust database. Neither the native metrics
-endpoint nor native controllers imply a metrics-server/scheduler image. Do not add
-unrequested components based on generic Kubernetes expectations.
+The table lists 12 executable roles and six workload-image roles. Reuse payload
+bytes across libc variants only after verifying ABI compatibility. The host
+provides the `fuse-overlayfs` executable.
 
 Other explicitly modeled ownership records:
 
@@ -146,10 +140,8 @@ The following values are copied from R3, not freshly resolved or invented:
 |kubelet v1.35.7|amd64|58,089,764|`e48cbb9c62351aa95f455bdae3c9a9e9d7d644027c231ade7a67b868b2be3258`|
 |kube-proxy v1.35.7|arm64|40,632,504|`216b76b4ab7f642a1e305f6402a0a466af7cea1287bf89fefb9269396ba04dc2`|
 |kube-proxy v1.35.7|amd64|43,204,792|`1c22a8ff41efba86b32d50a24b1d07149e2f8a96a43b914bafd92b984f8f40f0`|
-|Kine v0.16.3|arm64|44,465,296|`ced586344c072454336002cb07d1146400f70f989ecc1576fcf98fbf3e6e5cd8`|
-|Kine v0.16.3|amd64|47,431,544|`1331b855502c9ba8f27d51531baa204e513b5d5056036d4ca453f06ef32ce976`|
 
-`tests/fixtures/online-amd64.json`, `tests/fixtures/online-arm64.json`, and `tests/fixtures/offline-arm64.json` are fully pinned manifests. The Kubernetes and Kine rows above match official upstream v1.35.7 and v0.16.3 hashes and sizes. Every non-Kubernetes bundled digest and size is pinned adhering to G11 encoding rules (identity ELF for containerd and fuse-overlayfs-snapshotter, zstd-19 for containerd-shim, crun, and CNI plugins, and deterministic gzip tar for container images). ABI verification and packaging assembly belong to E27.
+`tests/fixtures/online-amd64.json`, `tests/fixtures/online-arm64.json`, and `tests/fixtures/offline-arm64.json` are fully pinned manifests. The Kubernetes rows above match official upstream v1.35.7 hashes and sizes. Every non-Kubernetes bundled digest and size is pinned adhering to G11 encoding rules (identity ELF for containerd and fuse-overlayfs-snapshotter, zstd-19 for containerd-shim, crun, and CNI plugins, and deterministic gzip tar for container images). ABI verification and packaging assembly belong to E27.
 
 Reusable source authority already recorded:
 
@@ -159,9 +151,6 @@ Reusable source authority already recorded:
 - Official containerd server revision `e53c7c1516c3b2bff98eb76f1f4117477e6f4e66`
   in `docs/architecture/upstream-inputs.json`; API-module source is separately
   pinned and is not the containerd server executable.
-- Kine v0.16.3 source revision `7414fca1dc92b44d7ec6de82383ba614a86d2994`
-  is recorded in the accepted generation provenance; its source file hashes are
-  evidence for that source, not substituted for the runtime executable.
 - Fuse snapshotter v2.1.7 revision `da57796c7d0a2b608abf173651cf148706e33337` and
   entry-point source SHA-256
   `6dad105cf8b6972fac0fbf7b58343bad8db6c7917889248d5a542d0354a7060a`

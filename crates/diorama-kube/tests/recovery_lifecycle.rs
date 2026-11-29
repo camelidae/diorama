@@ -1,6 +1,6 @@
 //! Disposable Rust fixture coverage for restart and failure recovery (Issue #119 / E28.02).
-//! These native datastore/in-process API tests do not qualify the retained Kine/API-server
-//! production boundary, Linux reboot recovery, or the full C13 release gate.
+//! This suite covers the native datastore and in-process API server. Live Linux reboot
+//! recovery and full C13 release qualification are outside its scope.
 //!
 //! Validates:
 //! 1. Crash/reboot state retention and before/after ownership invariants.

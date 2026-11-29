@@ -328,7 +328,7 @@ recreates only the selected container, retaining its volume and reconciling its
 instance bridge MTU; a bridge still in use causes an explicit Engine error.
 
 Upgrade stages the artifact before stopping the selected deployment, then copies
-the quiesced `pki` and `kine/db` directories into a unique private backup. After
+the quiesced `pki` and `datastore` directories into a unique private backup. After
 failed replacement, migration, start or commit, the upgrade attempts to restore
 deployment artifacts, the configuration's previous presence and contents, and
 captured PKI/datastore state. If rollback fails, it returns an error and retains
@@ -349,7 +349,7 @@ warning requires inspecting the retained receipt, not undoing the commit. These
 file and fake-runner checks do not qualify live Linux, Docker, datastore recovery
 or all supported init systems.
 
-Reset deletes the established `kine/db` cluster datastore, kubelet state and
+Reset deletes the established `datastore` cluster datastore, kubelet state and
 disposable managed runtime root/state. It retains runtime executables, image
 archives, registry configuration, PKI and `local-path-storage` volume data.
 Ordinary uninstall retains installation data; `--purge` explicitly removes the

@@ -195,6 +195,10 @@ fn runtime_conversion_uses_supplied_facts_and_owned_paths() {
             .unwrap(),
         "/fixture/state/pki/ca/ca.crt"
     );
+    assert_eq!(
+        settings.paths[&RuntimePath::Datastore],
+        std::path::Path::new("/fixture/state/datastore")
+    );
     assert_eq!(settings.probe.node_ip, "192.0.2.10");
 }
 

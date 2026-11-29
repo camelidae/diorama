@@ -98,11 +98,15 @@ fn test_clean_stale_runtime_state_purges_disposable_and_preserves_inputs() {
     fs::create_dir_all(&paths.images_dir).unwrap();
     fs::create_dir_all(paths.binary_path.parent().unwrap()).unwrap();
 
-    let kine_dir = base.join("kine").join("db");
+    let datastore_dir = base.join("datastore");
     let pki_dir = base.join("pki");
-    fs::create_dir_all(&kine_dir).unwrap();
+    fs::create_dir_all(&datastore_dir).unwrap();
     fs::create_dir_all(&pki_dir).unwrap();
-    fs::write(kine_dir.join("state.db"), b"mock-sqlite-or-wal-data").unwrap();
+    fs::write(
+        datastore_dir.join("snapshot.db"),
+        b"mock-datastore-snapshot",
+    )
+    .unwrap();
     fs::write(pki_dir.join("ca.crt"), b"mock-ca-certificate").unwrap();
 
     let cni_conf = base.join("containerd").join("cni").join("conf");
@@ -139,7 +143,10 @@ fn test_clean_stale_runtime_state_purges_disposable_and_preserves_inputs() {
     assert!(paths.binary_path.exists(), "binary preserved");
     assert!(paths.shim_binary_path.exists(), "shim preserved");
     assert!(paths.crun_binary_path.exists(), "crun preserved");
-    assert!(kine_dir.join("state.db").exists(), "kine db preserved");
+    assert!(
+        datastore_dir.join("snapshot.db").exists(),
+        "datastore snapshot preserved"
+    );
     assert!(pki_dir.join("ca.crt").exists(), "pki ca.crt preserved");
     assert!(
         cni_config.exists(),

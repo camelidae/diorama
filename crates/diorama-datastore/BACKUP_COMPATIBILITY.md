@@ -77,14 +77,14 @@ If copying data files offline directly from disk without using the `create_backu
 ## 3. Unsupported Format Reuse and Non-Interchangeability
 
 > [!WARNING]
-> No interchangeability between `diorama-datastore` and raw SQLite or Kine table databases is assumed.
+> Restore requires a native `diorama-datastore` backup.
 
 1. **Raw SQLite Databases**:
    - Files beginning with `SQLite format 3\0` or SQLite WAL files are explicitly rejected with `DatastoreError::Fatal("invalid snapshot magic header")` and diagnostic code `datastore-fatal-error`.
    - The datastore does not attempt to parse or execute raw SQL tables.
 
 2. **Foreign Backup Formats**:
-   - Backups created by third-party tools or foreign format versions (e.g. `sqlite-kine-v1`) are rejected during restore with `DatastoreError::Fatal("unsupported backup format version")`.
+   - Backups created by third-party tools or foreign format versions are rejected during restore with `DatastoreError::Fatal("unsupported backup format version")`.
 
 3. **Tampered or Truncated Payloads**:
    - Any modification or bit-rot in `snapshot.db` produces a SHA-256 mismatch during `restore_backup`, preventing corrupted state from loading into the cluster.

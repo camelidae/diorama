@@ -143,7 +143,7 @@ impl Collector for DatastoreCollector {
             .sum();
 
         vec![MetricFamily::new(
-            "diorama_kine_db_size_bytes",
+            "diorama_datastore_size_bytes",
             "Size in bytes of the managed datastore snapshot and WAL. Unreadable files contribute 0.",
             MetricType::Gauge,
             vec![Sample::without_labels(size)],
@@ -332,7 +332,7 @@ impl Default for ComponentHealthCollector {
             "apiserver",
             "controller",
             "coredns",
-            "kine",
+            "datastore",
             "kubelet",
             "kubeproxy",
             "runtime",

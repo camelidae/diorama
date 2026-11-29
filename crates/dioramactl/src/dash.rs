@@ -309,7 +309,7 @@ fn pipe_bytes(command: &mut Command, bytes: &[u8]) -> io::Result<()> {
 }
 
 fn open_datastore_client(data_dir: &Path) -> Result<DatastoreClient, DatastoreError> {
-    let ds_dir = data_dir.join("datastore");
+    let ds_dir = data_dir.join(diorama_config::DATASTORE_DIR);
     let pki_dir = data_dir.join("pki");
     fs::create_dir_all(&ds_dir)?;
     match DatastoreEngine::open(DatastoreConfig::new(ds_dir)) {

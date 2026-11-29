@@ -40,8 +40,8 @@ impl Runner for Commands {
 fn fixture(backend: InitBackend) -> (tempfile::TempDir, ServiceConfig, Vec<PathBuf>) {
     let root = tempfile::tempdir().unwrap();
     let data = root.path().join("data");
-    fs::create_dir_all(data.join("kine/db")).unwrap();
-    fs::write(data.join("kine/db/state.db"), "retained state").unwrap();
+    fs::create_dir_all(data.join("datastore")).unwrap();
+    fs::write(data.join("datastore/snapshot.db"), "retained state").unwrap();
     let config = ServiceConfig {
         backend: Some(backend),
         binary_path: root.path().join("bin/node"),
@@ -124,7 +124,7 @@ fn shared_upgrade_lock_refuses_host_and_container_cleanup_before_effects() {
         .is_err()
     );
     assert_eq!(runner.calls, <[std::string::String; 0]>::default());
-    assert!(data.join("kine/db/state.db").exists());
+    assert!(data.join("datastore/snapshot.db").exists());
     assert!(artifacts.iter().all(|path| path.exists()));
 }
 
@@ -192,7 +192,7 @@ fn active_recovery_receipts_block_reset_and_uninstall_but_explicit_purge_can_dis
                             .contains("interrupted upgrade")
                     );
                     assert_eq!(runner.calls, <[std::string::String; 0]>::default());
-                    assert!(data.join("kine/db/state.db").exists());
+                    assert!(data.join("datastore/snapshot.db").exists());
                     assert!(data.join(receipt).exists());
                 }
             }
@@ -271,7 +271,7 @@ fn all_detected_backends_unregister_before_artifact_deletion_and_reset_only_rest
                 kind == CleanupKind::Reset
             );
             assert_eq!(
-                data.join("kine/db/state.db").exists(),
+                data.join("datastore/snapshot.db").exists(),
                 kind != CleanupKind::Reset
             );
         }
@@ -310,7 +310,7 @@ fn lifecycle_failures_abort_before_state_and_artifact_removal() {
                     .contains("injected lifecycle failure")
             );
             assert!(
-                data.join("kine/db/state.db").exists(),
+                data.join("datastore/snapshot.db").exists(),
                 "{backend:?} step {failure}"
             );
             assert!(
@@ -365,7 +365,7 @@ fn cache_reload_failure_after_definition_removal_is_reported() {
         );
         assert_eq!(runner.calls.len(), failure + 1);
         assert!(artifacts.iter().all(|path| !path.exists()));
-        assert!(data.join("kine/db/state.db").exists());
+        assert!(data.join("datastore/snapshot.db").exists());
     }
 }
 

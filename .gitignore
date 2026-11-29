@@ -1,16 +1,15 @@
-/target
+target
 /dist/
 *.rs.bk
 .DS_Store
 /.idea/
-
+kubeconfig.yaml
 # Python development tooling
 __pycache__/
 *.py[cod]
 
 # Standalone checks for the vendored parser.
 /vendor/saphyr-parser/target/
-
 # Ignore parity evidence receipts
 **/rust-evidence/**/*.json
 **/evidence/**/*.json

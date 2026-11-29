@@ -176,7 +176,7 @@ fn open_token_datastore_client(
     pki_dir: &Path,
     peer_addr: SocketAddr,
 ) -> Result<DatastoreClient, DatastoreError> {
-    let ds_dir = data_dir.join("datastore");
+    let ds_dir = data_dir.join(diorama_config::DATASTORE_DIR);
     std::fs::create_dir_all(&ds_dir)?;
     match DatastoreEngine::open(DatastoreConfig::new(ds_dir)) {
         Ok((engine, _)) => Ok(engine.client()),

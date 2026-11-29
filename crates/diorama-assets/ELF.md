@@ -54,9 +54,7 @@ or qualify unresolved facts before deployment; no blanket success token exists.
 
 Independent tests construct raw ELF bytes using fixed System V offsets, not the
 object writer. Their manifest hashes are recomputed after malformed mutations so
-checks reach the ELF layer. Four exact published API/Kine artifacts are qualified
-separately by `tools/assets-elf`; the trusted Rust test reads but never executes them,
-and Python struct-based observations supply the independent comparison.
+checks reach the ELF layer.
 
 The additive [`DecodeSession::inspect_compressed_elf`](DECODE.md#compressed-executable-elf-composition)
 uses the same private ELF parser after complete bounded decoding of a compressed

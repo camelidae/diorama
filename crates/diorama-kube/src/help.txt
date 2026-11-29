@@ -100,11 +100,9 @@ Flags:
                              when running inside a container. Deprecated:
                              set this in the diorama config file instead.
                              ($DIORAMA_CONTAINER_MODE)
-      --[no-]db-wal-repair   On startup, run an integrity check against
-                             the SQLite database and remove WAL artefacts
-                             (state.db-wal, state.db-shm) if corruption is
-                             detected. Recovers from unclean shutdowns caused
-                             by power loss. Defaults to false. Deprecated:
+      --[no-]db-wal-repair   On startup, truncate the datastore write-ahead
+                             log at the first corrupt record. Defaults to
+                             false. Deprecated:
                              set this in the diorama config file instead.
                              ($DIORAMA_DB_WAL_REPAIR)
       --[no-]disable-ipv6    Disable IPv6 support. When set, CoreDNS

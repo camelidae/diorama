@@ -3,6 +3,9 @@ use std::path::PathBuf;
 
 use crate::{Config, ConfigError, ValidatedConfig, resolve_runtime_endpoint};
 
+/// Directory under the node state path containing the datastore files.
+pub const DATASTORE_DIR: &str = "datastore";
+
 /// Facts supplied by the platform layer. Conversion performs no probes or IO.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct RuntimeProbe {
@@ -76,8 +79,7 @@ pub enum RuntimePath {
     KubeletConfig,
     KubeletPlugins,
     ApiServer,
-    KineDatabase,
-    KineSocket,
+    Datastore,
     ControllerConfig,
     Webhook,
     PortainerImage,
@@ -164,8 +166,7 @@ const PATHS: &[(RuntimePath, &str)] = &[
     (RuntimePath::KubeletConfig, "kubelet/config/config.yaml"),
     (RuntimePath::KubeletPlugins, "kubelet/volumeplugins"),
     (RuntimePath::ApiServer, "apiserver"),
-    (RuntimePath::KineDatabase, "kine/db"),
-    (RuntimePath::KineSocket, "kine/db/socket"),
+    (RuntimePath::Datastore, DATASTORE_DIR),
     (RuntimePath::ControllerConfig, "controller-manager/config"),
     (RuntimePath::Webhook, "pki/webhook"),
     (
