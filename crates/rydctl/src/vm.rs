@@ -107,7 +107,7 @@ fn default_data_path() -> PathBuf {
 }
 
 #[cfg(target_os = "macos")]
-fn build_config(command: &VmCommand) -> io::Result<oci_cri::Config> {
+fn build_config(command: &VmCommand) -> io::Result<oci_lib::cri::Config> {
     let (path, socket, pod_cidr) = match command {
         VmCommand::Serve {
             path,
@@ -120,7 +120,7 @@ fn build_config(command: &VmCommand) -> io::Result<oci_cri::Config> {
     let base = path.join("oci-cri");
     let socket = socket.map_or_else(|| base.join("cri.sock"), Path::to_path_buf);
     let socket = absolute_path(&socket)?;
-    Ok(oci_cri::Config {
+    Ok(oci_lib::cri::Config {
         socket,
         root: base.join("root"),
         state_root: base.join("state"),
@@ -128,7 +128,7 @@ fn build_config(command: &VmCommand) -> io::Result<oci_cri::Config> {
         pod_cidr: pod_cidr.to_owned(),
         // In-cluster oci-registry and host-forwarded registries speak plain HTTP.
         insecure_registries: true,
-        ..oci_cri::Config::default()
+        ..oci_lib::cri::Config::default()
     })
 }
 
@@ -144,12 +144,12 @@ fn absolute_path(path: &Path) -> io::Result<PathBuf> {
 #[cfg(target_os = "macos")]
 fn run_macos(command: &VmCommand) -> Result<(), String> {
     let config = build_config(command).map_err(|error| error.to_string())?;
-    oci_cri::startup().map_err(|error| error.to_string())?;
+    oci_lib::cri::startup().map_err(|error| error.to_string())?;
     match command {
         VmCommand::Serve { .. } => {
-            oci_cri::server::serve(config).map_err(|error| error.to_string())
+            oci_lib::cri::server::serve(config).map_err(|error| error.to_string())
         },
-        VmCommand::Diagnose { .. } => match oci_cri::diagnose(&config) {
+        VmCommand::Diagnose { .. } => match oci_lib::cri::diagnose(&config) {
             Ok(report) => {
                 print!("{report}");
                 Ok(())

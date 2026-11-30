@@ -20,7 +20,7 @@ async fn supervised_server_stops_and_releases_both_listeners() {
         streaming_port: address.port(),
         ..Default::default()
     };
-    let engine = Arc::new(oci_cri::test_support::FakeEngine::new(root));
+    let engine = Arc::new(oci_lib::cri::test_support::FakeEngine::new(root));
     let timeout = Duration::from_secs(5);
     let service = OciCriService::new(config, timeout).with_engine(engine);
     let supervisor = Supervisor::new(vec![Registration::new(
@@ -59,7 +59,7 @@ async fn occupied_streaming_port_fails_before_cri_becomes_ready() {
         ..Default::default()
     };
     let timeout = Duration::from_secs(5);
-    let engine = Arc::new(oci_cri::test_support::FakeEngine::new(root));
+    let engine = Arc::new(oci_lib::cri::test_support::FakeEngine::new(root));
     let service = OciCriService::new(config, timeout).with_engine(engine);
     let supervisor = Supervisor::new(vec![Registration::new(
         OciCriService::component_spec(timeout),

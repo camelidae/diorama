@@ -31,16 +31,16 @@ async fn oci_cri_wire_lifecycle() {
     let dir = tempfile::tempdir().unwrap();
     let socket = dir.path().join("cri.sock");
     let root = dir.path().join("root");
-    let config = oci_cri::Config {
+    let config = oci_lib::cri::Config {
         socket: socket.clone(),
         root: root.clone(),
         state_root: dir.path().join("state"),
         sandbox_image: "fake/pause:latest".into(),
         ..Default::default()
     };
-    let engine = Arc::new(oci_cri::test_support::FakeEngine::new(root));
+    let engine = Arc::new(oci_lib::cri::test_support::FakeEngine::new(root));
     let (stop, stopped) = tokio::sync::oneshot::channel();
-    let server = tokio::spawn(oci_cri::server::serve_with_engine_until(
+    let server = tokio::spawn(oci_lib::cri::server::serve_with_engine_until(
         config,
         engine,
         async {

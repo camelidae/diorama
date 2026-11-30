@@ -4,17 +4,10 @@ An in-process Linux `oci-cri` adapter for ryd's supervisor. The existing
 `ryd-cri` client remains the protocol boundary for kubelet workloads. The
 macOS VM runtime is hosted separately by `rydctl`, not linked into `ryd`.
 
-The runtime is pinned to upstream tag `v0.1.15` (commit
-`9e2140c330e58d4249321b41ad2b2e98ebbc83e9`), which contains
-[the native fixes](https://github.com/heimsbru/oci-lib/pull/21) and
-[the embedding API](https://github.com/heimsbru/oci-lib/pull/22).
-It also includes [managed pod fixes](https://github.com/heimsbru/oci-lib/pull/23),
-[native conformance and security fixes](https://github.com/heimsbru/oci-lib/pull/24),
-[short image-name resolution](https://github.com/heimsbru/oci-lib/pull/26),
-[the optional preview1 WASI handler](https://github.com/heimsbru/oci-lib/pull/28),
-container args before WASM classification ([oci-lib#30](https://github.com/heimsbru/oci-lib/pull/30)),
-and the WASI 0.3 `oci-wasip3` runner ([oci-lib#32](https://github.com/heimsbru/oci-lib/pull/32)).
-This checkout resolves oci-lib from the sibling `../oci-lib` path.
+The runtime is the `cri` module of the published
+[`oci-lib`](https://crates.io/crates/oci-lib) crate, pinned to `=0.1.19`.
+`rydctl` also enables its `vm` feature, which embeds the macOS guest
+from the matching `heimsbru/oci-lib` GitHub release.
 
 ## External runtime
 
@@ -31,7 +24,7 @@ Build ryd with `--features oci-cri` to expose
 `ryd_oci::startup()` before argument parsing or executor creation.
 Library hosts must call it themselves.
 
-Construct `OciCriService` with `oci_cri::Config` paths dedicated to ryd
+Construct `OciCriService` with `oci_lib::cri::Config` paths dedicated to ryd
 and a startup timeout. Register the kubelet with `oci-cri` as its prerequisite.
 The adapter probes both CRI services before reporting ready and cooperatively
 shuts down the server when stopped. Kubelet must finish workload cleanup first.
