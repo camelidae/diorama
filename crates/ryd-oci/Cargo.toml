@@ -8,12 +8,12 @@ publish.workspace = true
 [dependencies]
 ryd-cri = { version = "=0.1.0", path = "../ryd-cri" }
 ryd-supervisor = { version = "=0.1.0", path = "../ryd-supervisor" }
-oci-cri = { version = "=0.1.15", git = "https://github.com/heimsbru/oci-lib", rev = "1b1e979ae00e36f61cff05a861290508afbbfa8b", default-features = false }
+oci-lib = { version = "=0.1.19", features = ["cri"] }
 tokio = { version = "=1.54.1", features = ["macros", "sync", "time"] }
 
 [dev-dependencies]
 rydlet = { version = "=0.1.0", path = "../ryd-kubelet" }
-oci-cri = { version = "=0.1.15", git = "https://github.com/heimsbru/oci-lib", rev = "1b1e979ae00e36f61cff05a861290508afbbfa8b", default-features = false, features = ["test-support"] }
+oci-lib = { version = "=0.1.19", features = ["cri", "test-support"] }
 tempfile = "=3.27.0"
 
 [lints]

@@ -10,7 +10,7 @@ use ryd_supervisor::{
     FailurePolicy, StopPhase,
 };
 
-pub use oci_cri::{Config, startup};
+pub use oci_lib::cri::{Config, startup};
 
 pub const COMPONENT_OCI_CRI: &str = "oci-cri";
 
@@ -18,7 +18,7 @@ pub const COMPONENT_OCI_CRI: &str = "oci-cri";
 /// must finish its workload cleanup before this component is stopped.
 pub struct OciCriService {
     config: Config,
-    engine: Option<Arc<dyn oci_cri::engine::Engine>>,
+    engine: Option<Arc<dyn oci_lib::cri::engine::Engine>>,
     startup_timeout: Duration,
 }
 
@@ -42,7 +42,7 @@ impl OciCriService {
 
     /// Supply an engine for protocol testing or a custom execution backend.
     #[must_use]
-    pub fn with_engine(mut self, engine: Arc<dyn oci_cri::engine::Engine>) -> Self {
+    pub fn with_engine(mut self, engine: Arc<dyn oci_lib::cri::engine::Engine>) -> Self {
         self.engine = Some(engine);
         self
     }
@@ -50,19 +50,20 @@ impl OciCriService {
     async fn serve(
         self,
         shutdown: impl std::future::Future<Output = ()>,
-    ) -> Result<(), oci_cri::Error> {
+    ) -> Result<(), oci_lib::cri::Error> {
         if let Some(engine) = self.engine {
-            return oci_cri::server::serve_with_engine_until(self.config, engine, shutdown).await;
+            return oci_lib::cri::server::serve_with_engine_until(self.config, engine, shutdown)
+                .await;
         }
         #[cfg(target_os = "linux")]
         {
-            oci_cri::server::serve_until(self.config, shutdown).await
+            oci_lib::cri::server::serve_until(self.config, shutdown).await
         }
         #[cfg(not(target_os = "linux"))]
         {
             let _ = (self.config, shutdown);
-            Err(oci_cri::Error::new(
-                oci_cri::ErrorCode::Unsupported,
+            Err(oci_lib::cri::Error::new(
+                oci_lib::cri::ErrorCode::Unsupported,
                 "in-process oci-cri requires Linux",
                 "",
             ))

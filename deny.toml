@@ -57,8 +57,8 @@ skip = [
     { name = "thiserror" },
     { name = "thiserror-impl" },
 ]
-# oci-util's image-signature stack (rsa 0.9 / p256 0.14) duplicates the workspace crypto crates.
-skip-tree = [{ name = "oci-util" }]
+# oci-lib's image-signature stack (rsa 0.9 / p256 0.14) duplicates the workspace crypto crates.
+skip-tree = [{ name = "oci-lib" }]
 
 [bans.std-replacements]
 scope = "workspace"
@@ -67,8 +67,6 @@ scope = "workspace"
 unknown-registry = "deny"
 unknown-git = "deny"
 allow-registry = ["https://github.com/rust-lang/crates.io-index"]
-# The optional managed CRI adapter pins the reviewed upstream runtime revision.
-allow-git = ["https://github.com/heimsbru/oci-lib"]
 
 [licenses]
 confidence-threshold = 0.93
