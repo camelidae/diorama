@@ -168,6 +168,13 @@ fn send(child: &mut OwnedChild, signal: &str) {
         .unwrap();
     assert!(status.success(), "owned child signal failed");
 }
+/// Repeated signals race the fixture's 60 ms cleanup window. On a loaded host
+/// the fixture can finish first, which is a clean stop rather than a failure.
+fn send_while_stopping(child: &mut OwnedChild, signal: &str) {
+    if child.child.try_wait().unwrap().is_none() {
+        send(child, signal);
+    }
+}
 fn run_case(mode: &str, signal: &str, repeated: bool) {
     let child = Command::new(std::env::current_exe().unwrap())
         .args([
@@ -212,8 +219,8 @@ fn run_case(mode: &str, signal: &str, repeated: bool) {
         send(&mut child, signal);
         if repeated {
             wait_marker(&receiver, "ryd_STOPPING");
-            send(&mut child, if signal == "TERM" { "INT" } else { "TERM" });
-            send(&mut child, signal);
+            send_while_stopping(&mut child, if signal == "TERM" { "INT" } else { "TERM" });
+            send_while_stopping(&mut child, signal);
         }
     }
     let deadline = Instant::now() + Duration::from_secs(5);
