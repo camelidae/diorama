@@ -14,3 +14,7 @@ __pycache__/
 **/rust-evidence/**/*.json
 **/evidence/**/*.json
 **/evidence-*/**/*.json
+
+# Local secrets
+.env.secret
+.env.*.secret
