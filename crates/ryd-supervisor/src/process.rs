@@ -292,6 +292,50 @@ fn retry_interrupted<T>(
     }
 }
 
+/// Linux delivers to a group of zombies; XNU skips them and answers EPERM, not ESRCH, when no
+/// member is left that it may signal. That EPERM is benign only while our unreaped leader pins
+/// the group identity and every member has exited. Any other EPERM is a real permission failure.
+fn signal_result(
+    sent: rustix::io::Result<()>,
+    leader_exited: bool,
+    group: Pid,
+) -> Result<(), &'static str> {
+    match sent {
+        Ok(()) | Err(rustix::io::Errno::SRCH) => Ok(()),
+        Err(rustix::io::Errno::PERM) if leader_exited && group_has_only_exited_members(group) => {
+            Ok(())
+        },
+        Err(_) => Err("process_group_signal_failed"),
+    }
+}
+
+/// Fails closed: a listing that cannot be produced or read counts as a live member.
+#[cfg(target_os = "macos")]
+fn group_has_only_exited_members(group: Pid) -> bool {
+    let Ok(listing) = Command::new("/bin/ps")
+        .args(["-o", "stat=", "-g"])
+        .arg(group.as_raw_pid().to_string())
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+    else {
+        return false;
+    };
+    let Ok(states) = std::str::from_utf8(&listing.stdout) else {
+        return false;
+    };
+    // The unreaped leader is always listed, so an empty listing is not evidence of anything.
+    listing.status.success()
+        && states.lines().next().is_some()
+        && states
+            .lines()
+            .all(|state| state.trim_start().starts_with('Z'))
+}
+#[cfg(not(target_os = "macos"))]
+fn group_has_only_exited_members(_group: Pid) -> bool {
+    false
+}
+
 struct OwnedChild {
     child: Option<Child>,
     pid: Pid,
@@ -321,7 +365,7 @@ impl OwnedChild {
         if self.child.is_none() || self.lost || self.pid.is_init() {
             return Err("process_group_not_owned");
         }
-        self.observe()?; // No competing reapers/SIGCHLD auto-reap are allowed by the owner contract.
+        let exited = self.observe()?; // No competing reapers/SIGCHLD auto-reap are allowed by the owner contract.
         {
             let mut shared = lock(&self.state);
             if signal == Signal::TERM {
@@ -331,10 +375,7 @@ impl OwnedChild {
                 shared.snapshot.kill_attempted = true;
             }
         }
-        match kill_process_group(self.pid, signal) {
-            Ok(()) | Err(rustix::io::Errno::SRCH) => Ok(()),
-            Err(_) => Err("process_group_signal_failed"),
-        }
+        signal_result(kill_process_group(self.pid, signal), exited, self.pid)
     }
     fn reap(&mut self) {
         let Some(mut child) = self.child.take() else {
@@ -533,7 +574,100 @@ fn monitor_owned(
 
 #[cfg(test)]
 mod tests {
-    use super::{ProcessCleanupSnapshot, ProcessExit, outcome, retry_interrupted};
+    use super::{
+        OwnedChild, ProcessCleanupSnapshot, ProcessExit, State, lock, outcome, retry_interrupted,
+        signal_result,
+    };
+    use rustix::io::Errno;
+    use rustix::process::{Pid, Signal};
+    use std::os::unix::process::CommandExt;
+    use std::process::{Command, Stdio};
+    use std::time::{Duration, Instant};
+
+    fn owned(script: &str) -> OwnedChild {
+        let child = Command::new("/bin/sh")
+            .args(["-c", script])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .process_group(0)
+            .spawn()
+            .expect("spawn fixture shell");
+        OwnedChild {
+            pid: Pid::from_child(&child),
+            child: Some(child),
+            state: State::default(),
+            lost: false,
+        }
+    }
+    fn wait_exited(owned: &mut OwnedChild) {
+        let began = Instant::now();
+        while !owned.observe().expect("observe owned leader") {
+            assert!(
+                began.elapsed() < Duration::from_secs(5),
+                "leader never exited"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+    #[test]
+    fn signalling_a_group_whose_only_member_already_exited_is_not_a_failure() {
+        let mut owned = owned("exit 0");
+        wait_exited(&mut owned);
+        // The leader is an unreaped zombie here: macOS answers EPERM, Linux delivers.
+        assert_eq!(owned.signal(Signal::TERM), Ok(()));
+        assert_eq!(owned.signal(Signal::KILL), Ok(()));
+        owned.finish();
+        let snapshot = lock(&owned.state).snapshot.clone();
+        assert_eq!(snapshot.error, None);
+        assert!(snapshot.leader_reaped && snapshot.term_attempted && snapshot.kill_attempted);
+        assert_eq!(snapshot.exit.expect("exit").code, Some(0));
+    }
+    #[test]
+    fn permission_failure_stays_visible_unless_every_member_exited() {
+        // A running leader: EPERM cannot be explained by an all-exited group.
+        let mut running = owned("sleep 30");
+        assert_eq!(
+            signal_result(Err(Errno::PERM), false, running.pid),
+            Err("process_group_signal_failed")
+        );
+        // Even a caller that wrongly claims the leader exited is overruled by the live member.
+        assert_eq!(
+            signal_result(Err(Errno::PERM), true, running.pid),
+            Err("process_group_signal_failed")
+        );
+        running.finish();
+
+        // An exited leader with a live descendant still in the group.
+        let mut survivor = owned("sleep 30 & exit 0");
+        wait_exited(&mut survivor);
+        assert_eq!(
+            signal_result(Err(Errno::PERM), true, survivor.pid),
+            Err("process_group_signal_failed")
+        );
+        survivor.finish();
+
+        // Only a verified all-exited group turns EPERM benign, and only on XNU.
+        let mut exited = owned("exit 0");
+        wait_exited(&mut exited);
+        assert_eq!(
+            signal_result(Err(Errno::PERM), true, exited.pid),
+            if cfg!(target_os = "macos") {
+                Ok(())
+            } else {
+                Err("process_group_signal_failed")
+            }
+        );
+        assert_eq!(
+            signal_result(Err(Errno::PERM), false, exited.pid),
+            Err("process_group_signal_failed")
+        );
+        assert_eq!(
+            signal_result(Err(Errno::ACCESS), true, exited.pid),
+            Err("process_group_signal_failed")
+        );
+        exited.finish();
+    }
     #[test]
     fn interrupted_observation_retries_without_reporting_process_failure() {
         let mut attempts = 0;
