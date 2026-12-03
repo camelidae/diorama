@@ -84,6 +84,11 @@ pub const INPUT_BINDINGS: &[InputBinding] = &[
         flag: Some("startup-timeout"),
     },
     InputBinding {
+        path: "kubernetes.kubelet.companionNode",
+        environment: "RYD_KUBELET_COMPANION_NODE",
+        flag: Some("kubelet-companion-node"),
+    },
+    InputBinding {
         path: "kubernetes.kubelet.cpuManager.policy",
         environment: "RYD_CPU_MANAGER_POLICY",
         flag: Some("cpu-manager-policy"),

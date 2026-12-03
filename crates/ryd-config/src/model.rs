@@ -76,6 +76,9 @@ pub struct ApiServer {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Kubelet {
+    /// Testing/conformance-only synthetic second node; unset means disabled.
+    #[serde(default)]
+    pub companion_node: Option<bool>,
     pub cpu_manager: CpuManager,
     pub system_reserved: Option<BTreeMap<String, String>>,
 }
@@ -170,6 +173,7 @@ impl Default for Config {
                     startup_timeout_seconds: 600,
                 },
                 kubelet: Kubelet {
+                    companion_node: None,
                     cpu_manager: CpuManager {
                         policy: "none".into(),
                         policy_options: None,

@@ -36,6 +36,9 @@ pub const DEFAULT_CONTAINERD_RUNTIME_ENDPOINT: &str = "unix:///run/containerd/co
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct KubeletConfigOptions {
     pub node_name: String,
+    /// Enable the synthetic second node for single-node testing/conformance only.
+    #[serde(default)]
+    pub companion_node: bool,
     pub node_ip: String,
     pub disable_ipv6: bool,
     pub root_dir: PathBuf,
@@ -71,6 +74,7 @@ impl Default for KubeletConfigOptions {
             node_name: "ryd-node".to_string(),
             node_ip: String::new(),
             disable_ipv6: false,
+            companion_node: false,
             config_dir: root.clone(),
             config_file: root.join("kubelet.yaml"),
             root_dir: root.clone(),
@@ -112,6 +116,7 @@ impl KubeletConfigOptions {
             node_name: name,
             node_ip: node_ip.into(),
             disable_ipv6: false,
+            companion_node: false,
             root_dir: root_dir.to_path_buf(),
             config_dir: root_dir.to_path_buf(),
             config_file: root_dir.join("kubelet.yaml"),

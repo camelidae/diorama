@@ -7,6 +7,9 @@ use ryd_apiserver::KubernetesApiClient;
 use crate::config::{KubeletConfigOptions, companion_node_name};
 use crate::error::KubeletError;
 
+/// Annotation stamped on a synthetic companion Node, naming its primary node.
+pub const COMPANION_OF_ANNOTATION: &str = "ryd.io/companion-of";
+
 /// Node registration manager responsible for posting Node status and Lease heartbeats.
 #[derive(Clone, Debug)]
 pub struct NodeRegistration {
@@ -135,7 +138,10 @@ impl NodeRegistration {
 
     async fn register_node(&self, name: &str) -> Result<Value, KubeletError> {
         let node_doc = self.build_node_resource_for(name);
+        self.apply_node(name, node_doc).await
+    }
 
+    async fn apply_node(&self, name: &str, node_doc: Value) -> Result<Value, KubeletError> {
         match self.client.get_node(name).await {
             Ok(existing) => {
                 let mut updated = node_doc;
@@ -159,13 +165,81 @@ impl NodeRegistration {
         }
     }
 
-    /// Registers the Node objects (both primary and companion worker) in the API server.
+    /// Registers the primary Node object in the API server, and the companion
+    /// worker Node only when the companion node is enabled.
     /// If already existing, updates their status to Ready.
     pub async fn register_or_update(&self) -> Result<Value, KubeletError> {
         let primary = self.register_node(&self.options.node_name).await?;
         let worker_name = companion_node_name(&self.options.node_name);
-        self.register_node(&worker_name).await?;
+        if self.options.companion_node {
+            self.register_companion_node(&worker_name).await?;
+        } else {
+            self.remove_stale_companion(&worker_name).await?;
+        }
         Ok(primary)
+    }
+
+    async fn register_companion_node(&self, name: &str) -> Result<Value, KubeletError> {
+        let mut node_doc = self.build_node_resource_for(name);
+        if let Some(meta) = node_doc.get_mut("metadata").and_then(Value::as_object_mut) {
+            let mut annotations = serde_json::Map::new();
+            annotations.insert(
+                COMPANION_OF_ANNOTATION.to_string(),
+                Value::String(self.options.node_name.clone()),
+            );
+            meta.insert("annotations".to_string(), Value::Object(annotations));
+        }
+        self.apply_node(name, node_doc).await
+    }
+
+    /// Deletes a previously registered companion Node and its Lease.
+    ///
+    /// A real node can legitimately be named `<primary>-worker`, so only a Node
+    /// carrying the companion annotation for this primary node is removed.
+    async fn remove_stale_companion(&self, name: &str) -> Result<(), KubeletError> {
+        let existing = match self.client.get_node(name).await {
+            Ok(node) => node,
+            // A node identity that cannot read other Nodes cannot own a companion.
+            Err(
+                ryd_apiserver::ApiserverError::NotFound { .. }
+                | ryd_apiserver::ApiserverError::Forbidden { .. }
+                | ryd_apiserver::ApiserverError::Unauthorized { .. },
+            ) => return Ok(()),
+            Err(e) => {
+                return Err(KubeletError::NodeRegistrationFailed {
+                    reason: format!("failed to query node {name}: {e}"),
+                });
+            },
+        };
+        let owner = existing
+            .get("metadata")
+            .and_then(|meta| meta.get("annotations"))
+            .and_then(|annotations| annotations.get(COMPANION_OF_ANNOTATION))
+            .and_then(Value::as_str);
+        if owner != Some(self.options.node_name.as_str()) {
+            return Ok(());
+        }
+        // The node identity may not carry lease deletion rights, and an orphan
+        // lease expires on its own, so only the Node removal is authoritative.
+        match self.client.delete_lease("kube-node-lease", name).await {
+            Ok(())
+            | Err(
+                ryd_apiserver::ApiserverError::NotFound { .. }
+                | ryd_apiserver::ApiserverError::Forbidden { .. }
+                | ryd_apiserver::ApiserverError::Unauthorized { .. },
+            ) => (),
+            Err(e) => {
+                return Err(KubeletError::NodeRegistrationFailed {
+                    reason: format!("failed to delete stale lease for {name}: {e}"),
+                });
+            },
+        }
+        match self.client.delete_node(name).await {
+            Ok(()) | Err(ryd_apiserver::ApiserverError::NotFound { .. }) => Ok(()),
+            Err(e) => Err(KubeletError::NodeRegistrationFailed {
+                reason: format!("failed to delete stale node {name}: {e}"),
+            }),
+        }
     }
 
     async fn update_lease_for(&self, name: &str) -> Result<Value, KubeletError> {
@@ -214,11 +288,14 @@ impl NodeRegistration {
         }
     }
 
-    /// Heartbeat by creating or renewing the Leases in `kube-node-lease` for both primary and companion nodes.
+    /// Heartbeat by creating or renewing the Lease in `kube-node-lease` for the
+    /// primary node, and for the companion node only when it is enabled.
     pub async fn update_lease(&self) -> Result<Value, KubeletError> {
         let primary = self.update_lease_for(&self.options.node_name).await?;
-        let worker_name = companion_node_name(&self.options.node_name);
-        self.update_lease_for(&worker_name).await?;
+        if self.options.companion_node {
+            let worker_name = companion_node_name(&self.options.node_name);
+            self.update_lease_for(&worker_name).await?;
+        }
         Ok(primary)
     }
 }
@@ -377,6 +454,7 @@ mod tests {
         let client = setup_test_client(&temp);
         let options = KubeletConfigOptions {
             node_name: "test-node".to_string(),
+            companion_node: true,
             ..KubeletConfigOptions::default()
         };
         let registration = NodeRegistration::new(client.clone(), options, "v1.37.0");
@@ -473,5 +551,147 @@ mod tests {
             .await
             .expect("companion lease");
         assert_eq!(l2["spec"]["holderIdentity"], "test-node-worker");
+    }
+
+    fn options_for(node_name: &str, companion_node: bool) -> KubeletConfigOptions {
+        KubeletConfigOptions {
+            node_name: node_name.to_string(),
+            companion_node,
+            ..KubeletConfigOptions::default()
+        }
+    }
+
+    fn registration_for(
+        client: &Arc<KubernetesApiClient>,
+        companion_node: bool,
+    ) -> NodeRegistration {
+        NodeRegistration::new(
+            client.clone(),
+            options_for("test-node", companion_node),
+            "v1.37.0",
+        )
+    }
+
+    fn item_count(list: &Value) -> usize {
+        list.get("items")
+            .and_then(Value::as_array)
+            .map_or(0, Vec::len)
+    }
+
+    #[tokio::test]
+    async fn default_registration_creates_only_the_primary_node_and_lease() {
+        let temp = TempDir::new().unwrap();
+        let client = setup_test_client(&temp);
+        let registration = registration_for(&client, false);
+
+        registration
+            .register_or_update()
+            .await
+            .expect("registration succeeds");
+        registration
+            .update_lease()
+            .await
+            .expect("lease update succeeds");
+
+        assert!(client.get_node("test-node").await.is_ok());
+        assert!(client.get_node("test-node-worker").await.is_err());
+        assert!(
+            client
+                .get_lease("kube-node-lease", "test-node")
+                .await
+                .is_ok()
+        );
+        assert!(
+            client
+                .get_lease("kube-node-lease", "test-node-worker")
+                .await
+                .is_err()
+        );
+        let nodes = client.list_nodes().await.expect("node list");
+        assert_eq!(item_count(&nodes), 1);
+        let leases = client
+            .list_leases("kube-node-lease")
+            .await
+            .expect("lease list");
+        assert_eq!(item_count(&leases), 1);
+    }
+
+    #[tokio::test]
+    async fn enabled_registration_annotates_the_companion_node() {
+        let temp = TempDir::new().unwrap();
+        let client = setup_test_client(&temp);
+        registration_for(&client, true)
+            .register_or_update()
+            .await
+            .expect("registration succeeds");
+
+        let companion = client
+            .get_node("test-node-worker")
+            .await
+            .expect("companion node exists");
+        assert_eq!(
+            companion["metadata"]["annotations"][COMPANION_OF_ANNOTATION],
+            "test-node"
+        );
+    }
+
+    #[tokio::test]
+    async fn disabled_registration_deletes_an_annotated_stale_companion() {
+        let temp = TempDir::new().unwrap();
+        let client = setup_test_client(&temp);
+        let enabled = registration_for(&client, true);
+        enabled
+            .register_or_update()
+            .await
+            .expect("registration succeeds");
+        enabled.update_lease().await.expect("lease update succeeds");
+        assert!(client.get_node("test-node-worker").await.is_ok());
+
+        registration_for(&client, false)
+            .register_or_update()
+            .await
+            .expect("registration succeeds");
+
+        assert!(client.get_node("test-node").await.is_ok());
+        assert!(client.get_node("test-node-worker").await.is_err());
+        assert!(
+            client
+                .get_lease("kube-node-lease", "test-node-worker")
+                .await
+                .is_err()
+        );
+    }
+
+    #[tokio::test]
+    async fn disabled_registration_keeps_an_unannotated_worker_node() {
+        let temp = TempDir::new().unwrap();
+        let client = setup_test_client(&temp);
+        client
+            .create_node(json!({
+                "apiVersion": "v1",
+                "kind": "Node",
+                "metadata": { "name": "test-node-worker" }
+            }))
+            .await
+            .expect("real worker node");
+        client
+            .create_node(json!({
+                "apiVersion": "v1",
+                "kind": "Node",
+                "metadata": {
+                    "name": "other-node-worker",
+                    "annotations": { COMPANION_OF_ANNOTATION: "other-node" }
+                }
+            }))
+            .await
+            .expect("companion of another node");
+
+        registration_for(&client, false)
+            .register_or_update()
+            .await
+            .expect("registration succeeds");
+
+        assert!(client.get_node("test-node-worker").await.is_ok());
+        assert!(client.get_node("other-node-worker").await.is_ok());
     }
 }

@@ -105,6 +105,13 @@ Flags:
                              false. Deprecated:
                              set this in the ryd config file instead.
                              ($RYD_DB_WAL_REPAIR)
+      --[no-]kubelet-companion-node
+                             Testing and conformance only: also register a
+                             second, synthetic node named <node-name>-worker,
+                             so test workloads that need two nodes can run on
+                             a single host. Pods assigned to it are run by the
+                             local kubelet. Defaults to false; leave it unset
+                             in production. ($RYD_KUBELET_COMPANION_NODE)
       --[no-]disable-ipv6    Disable IPv6 support. When set, CoreDNS
                              will not serve ip6.arpa reverse zones and
                              kubelet will register with an explicit IPv4

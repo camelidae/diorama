@@ -41,6 +41,7 @@ this default example.
 | `d2k.namespace` | string | `"d2k"` | d2k-namespace | RYD_D2K_NAMESPACE | restart | false |
 | `kubernetes.apiServer.extraSANs` | array | `null` | apiserver-extra-sans | RYD_APISERVER_EXTRA_SANS | restart | false |
 | `kubernetes.apiServer.startupTimeoutSeconds` | integer | `600` | startup-timeout | RYD_STARTUP_TIMEOUT | restart | false |
+| `kubernetes.kubelet.companionNode` | boolean | `null` | kubelet-companion-node | RYD_KUBELET_COMPANION_NODE | restart | false |
 | `kubernetes.kubelet.cpuManager.policy` | string | `"none"` | cpu-manager-policy | RYD_CPU_MANAGER_POLICY | restart | false |
 | `kubernetes.kubelet.cpuManager.policyOptions` | object | `null` | cpu-manager-policy-options | RYD_CPU_MANAGER_POLICY_OPTIONS | restart | false |
 | `kubernetes.kubelet.cpuManager.reservedCPUs` | string | `""` | reserved-cpus | RYD_RESERVED_CPUS | restart | false |
@@ -76,6 +77,14 @@ array, including null defaults, omitted optional metadata and sorted order.
 Other tests ensure every inventory entry has a model leaf and input binding,
 and that the checked-in example decodes to the complete default model and renders
 back byte-for-byte. These checks require no host discovery or running cluster.
+
+`kubernetes.kubelet.companionNode` is a ryd extension for testing and
+conformance only. When enabled, the kubelet also registers a synthetic second
+node named `<kubernetes.nodeName>-worker`, annotated `ryd.io/companion-of`, so
+that test workloads needing two nodes can run on a single host. It is unset by
+default, omitted from rendered configuration while unset, and must stay unset in
+production. Both extensions are excluded when comparing against the captured Go
+descriptors.
 
 `runtime.backend` is a ryd extension: empty or `auto` preserves automatic
 runtime selection; `containerd` and `oci-cri` explicitly select a managed runtime.

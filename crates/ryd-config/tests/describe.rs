@@ -28,7 +28,10 @@ fn complete_descriptors_match_the_independent_actual_go_schema() {
         json!(
             describe_settings()
                 .into_iter()
-                .filter(|field| field.path != "runtime.backend")
+                .filter(|field| {
+                    field.path != "runtime.backend"
+                        && field.path != "kubernetes.kubelet.companionNode"
+                })
                 .collect::<Vec<_>>()
         ),
         reference["settings"]
@@ -38,7 +41,7 @@ fn complete_descriptors_match_the_independent_actual_go_schema() {
 #[test]
 fn inventory_is_complete_unique_sorted_and_has_model_leaves_and_bindings() {
     let descriptors = describe_settings();
-    assert_eq!(descriptors.len(), 31);
+    assert_eq!(descriptors.len(), 32);
     assert!(
         descriptors
             .windows(2)

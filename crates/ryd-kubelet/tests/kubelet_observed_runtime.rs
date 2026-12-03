@@ -410,7 +410,8 @@ async fn log_reader_rejects_pods_that_are_not_running_here() {
 #[tokio::test]
 async fn log_and_exec_sources_accept_companion_node_pods() {
     let dir = TempDir::new().unwrap();
-    let (apiserver, options) = setup(&dir);
+    let (apiserver, mut options) = setup(&dir);
+    options.companion_node = true;
     let runtime = Arc::new(MockRuntimeProvider::new("mock"));
     let service = KubeletService::new(options, apiserver, runtime);
     let log_source = service.log_source();
@@ -510,4 +511,33 @@ async fn containerd_cri_observed_runtime_live_or_skip() {
         }
         tokio::time::sleep(std::time::Duration::from_millis(500)).await;
     }
+}
+#[tokio::test]
+async fn log_and_exec_sources_reject_companion_node_pods_by_default() {
+    let dir = TempDir::new().unwrap();
+    let (apiserver, options) = setup(&dir);
+    assert!(!options.companion_node);
+    let runtime = Arc::new(MockRuntimeProvider::new("mock"));
+    let service = KubeletService::new(options, apiserver, runtime);
+
+    let mut companion_pod = one_shot_pod("worker-pod");
+    companion_pod["metadata"]["uid"] = json!("uid-companion");
+    companion_pod["spec"]["nodeName"] = json!("test-node-worker");
+    companion_pod["status"] = json!({
+        "containerStatuses": [{ "name": "hello", "state": { "waiting": { "reason": "ContainerCreating" } } }]
+    });
+
+    let log_err = service
+        .log_source()
+        .read_pod_log(&companion_pod, &PodLogOptions::default())
+        .await
+        .unwrap_err();
+    assert!(log_err.to_string().contains("not assigned"), "{log_err}");
+
+    let exec_err = service
+        .exec_source()
+        .exec_in_pod(&companion_pod, "hello", &["ls".to_string()])
+        .await
+        .unwrap_err();
+    assert!(exec_err.to_string().contains("not assigned"), "{exec_err}");
 }
