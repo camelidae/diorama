@@ -109,18 +109,6 @@
       }
     },
     {
-      "id": "image-local-path",
-      "delivery": {
-        "kind": "registry-required"
-      }
-    },
-    {
-      "id": "image-local-path-helper",
-      "delivery": {
-        "kind": "registry-required"
-      }
-    },
-    {
       "id": "image-portainer-agent",
       "delivery": {
         "kind": "registry-required"

@@ -90,22 +90,6 @@
       }
     },
     {
-      "id": "image-local-path",
-      "reference": "docker.io/rancher/local-path-provisioner:v0.0.36",
-      "digests": {
-        "amd64": "sha256:67f83d34746a637da2141ae38ab547a1d7edc440e794c42239c0fb908296bdfc",
-        "arm64": "sha256:7839ab35f7b8f50c2a871dab2e651c3042a7dd343a9d38b29ba8c550de330ba5"
-      }
-    },
-    {
-      "id": "image-local-path-helper",
-      "reference": "docker.io/library/busybox:latest",
-      "digests": {
-        "amd64": "sha256:f97baa533a26513c453a362be331a43eb60214302f449c16571b23cea141dce4",
-        "arm64": "sha256:365a051f12e05767b598e643676f14a450fb678a75ccf2beb0052c95d5c73b83"
-      }
-    },
-    {
       "id": "image-portainer-agent",
       "reference": "docker.io/portainer/agent:lts",
       "digests": {
@@ -121,8 +105,5 @@
         "arm64": "sha256:fadc206dbd318af3efcdedaad2b2ad8b18ea4c436be11c70493a93212d6ac5ee"
       }
     }
-  ],
-  "local_path_runtime": "alpine:3.22@sha256:2e0b81d60597f449baa56dc25d355367869d2dca4cd57e866f1e2b52af3eb55f",
-  "local_path_reference": "ghcr.io/heimsbru/ryd-local-path-provisioner:v0.0.36-1",
-  "local_path_license_sha256": "0d542e0c8804e39aa7f37eb00da5a762149dc682d7829451287e11b938e94594"
+  ]
 }

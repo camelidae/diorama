@@ -584,7 +584,7 @@ mod bundle_tests {
             (
                 BundleKind::Host,
                 vec![Capability::Core, Capability::LocalStorage],
-                12,
+                10,
             ),
             (
                 BundleKind::Container,

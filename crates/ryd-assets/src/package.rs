@@ -330,9 +330,7 @@ impl ReleasePackager {
                             ryd_platform::Architecture::Amd64 | ryd_platform::Architecture::Arm64
                         )
                 },
-                AssetId::ImageLocalPath | AssetId::ImageLocalPathHelper | AssetId::ImageRyd => {
-                    variant.variant == crate::Variant::Offline
-                },
+                AssetId::ImageRyd => variant.variant == crate::Variant::Offline,
                 _ => true,
             })
             .map(|entry| entry.id)
@@ -509,8 +507,6 @@ impl ReleasePackager {
         let catalog_entry = catalog().iter().find(|e| match artifact.asset_id.as_str() {
             "image-coredns" => e.id == AssetId::ImageCoredns,
             "image-pause" => e.id == AssetId::ImagePause,
-            "image-local-path" => e.id == AssetId::ImageLocalPath,
-            "image-local-path-helper" => e.id == AssetId::ImageLocalPathHelper,
             "image-portainer-agent" => e.id == AssetId::ImagePortainerAgent,
             "image-d2k" => e.id == AssetId::ImageD2k,
             _ => false,
@@ -711,8 +707,6 @@ impl ReleasePackager {
             "image-ryd",
             "image-coredns",
             "image-pause",
-            "image-local-path",
-            "image-local-path-helper",
             "image-portainer-agent",
             "image-d2k",
         ] {

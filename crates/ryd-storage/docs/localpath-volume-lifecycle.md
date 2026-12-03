@@ -1,92 +1,46 @@
-# Local-Path Volume Lifecycle, First-Consumer Binding, and Reclaim Semantics
+# Local-path volume lifecycle
 
-This document details the volume binding lifecycle, pod placement integration, data persistence guarantees, reclaim policies, and filesystem security boundaries in `ryd-storage`.
+## Placement and provisioning
 
----
+For `WaitForFirstConsumer`, claims wait until a non-terminal consuming Pod has a
+nonempty `spec.nodeName`. The API-only placement controller records that node in
+`volume.kubernetes.io/selected-node`. `Immediate` records the placing controller's
+own node. Existing selection is not overwritten.
 
-## 1. First-Consumer Binding (`WaitForFirstConsumer`) & Placement Integration
+The selected node's agent creates directory `<namespace>_<claim>_pvc-<uid>` under
+its configured root with mode 0777, creates deterministic PV `pvc-<uid>`, and binds
+the PVC. PVs use `spec.local.path`, `volumeMode: Filesystem`, a claimRef including
+UID, the class's reclaim policy, and hostname node affinity.
 
-ryd configures the default `local-path` `StorageClass` with `volumeBindingMode: WaitForFirstConsumer`.
+On retry the agent verifies the deterministic PV's claim namespace/name/UID and
+owner before binding. PVC updates carry resourceVersion; a stale update cannot
+overwrite a newer selection. Directory-only and directory-plus-PV partial states
+converge after restart. Reusing a claim name with a new UID creates a new volume.
+Deleting/replacing a Pod alone does not release the volume.
 
-### Lifecycle States
-1. **PVC Creation (`Pending`)**:
-   - When a consumer submits a `PersistentVolumeClaim` referencing `storageClassName: local-path`, the claim remains in the `Pending` phase.
-   - Storage resources (directories and PVs) are **not** created at claim time.
-2. **Pod Scheduling & Placement (`WaitForFirstConsumer`)**:
-   - The PVC awaits a workload Pod referencing it.
-   - If the referencing Pod has no node placement (`spec.nodeName` is unset or empty), provisioning is blocked.
-   - Once the Pod is scheduled onto a node (e.g. `spec.nodeName: "worker-node-1"`), placement is resolved.
-3. **Volume Provisioning & Binding (`Bound`)**:
-   - `LocalPathVolumeManager` verifies node placement and resolves the target directory.
-   - Creates the host directory with `0777` permissions (per `DEFAULT_SETUP_SCRIPT`).
-   - Creates the `PersistentVolume` with:
-     - `spec.local.path`: resolved directory on the host.
-     - `spec.nodeAffinity`: requires `kubernetes.io/hostname` to match the placed node.
-     - `spec.claimRef`: binds to the referencing PVC.
-     - `spec.persistentVolumeReclaimPolicy`: configured policy (`Retain` by default).
-   - Updates the PVC's `spec.volumeName` and transitions phase to `Bound`.
+## Reclaim
 
----
+An agent considers only local-path PVs owned by its node. Hostname node affinity
+is authoritative; the selected-node annotation is a fallback when affinity is
+absent. Claims must be absent or have a different UID, and no non-terminal Pod in
+the namespace may reference the claim name. API errors are not treated as absence.
 
-## 2. Workload Data Persistence Across Pod Termination
+The owning agent marks the PV `Released` with a resource-version guarded update.
 
-Because volumes are backed directly by host paths rather than ephemeral container layers:
-1. **Writing Workload**:
-   - Pod 1 mounts the bound PVC and writes data to its mount point.
-2. **Pod Deletion**:
-   - When Pod 1 is deleted, terminated, or evicted, only the Pod object is removed from the cluster API.
-   - The PVC, PV, and host volume directory remain completely intact.
-3. **Replacement Workload**:
-   - A replacement Pod (e.g. created by a Deployment, StatefulSet, or restart) references the same PVC.
-   - The volume manager idempotently discovers the already-bound PV and mounts the exact same host directory.
-   - All written data is immediately accessible to the replacement pod.
+- `Retain`: leave PV and all data intact.
+- `Delete`: call `safe_teardown_volume_dir` under this agent's root, remove only
+  the PV protection finalizer, then delete the PV. Missing directories and already
+  deleted PVs are harmless retries.
 
----
+Non-owning nodes do not release, remove finalizers, delete PVs or touch volume
+directories. Teardown refuses the storage root, traversal, paths outside the root,
+and symlink components below the root. The configured root is trusted node
+configuration; these checks are not a general hostile-filesystem sandbox.
 
-## 3. Reclaim Policies: Retain vs. Delete
+## Platform qualification
 
-### `Retain` Policy (ryd Default)
-- When a PVC is deleted:
-  1. The `PersistentVolumeClaim` object is removed from the API server.
-  2. The `PersistentVolume` object is **retained** in the API server, with its status phase updated to `Released`.
-  3. The underlying directory on the host filesystem and all stored files are **retained untouched**.
-  4. Sibling directories, parent paths, and unrelated host data are untouched.
-
-### `Delete` Policy (Ephemeral / Testing)
-- When a PVC is deleted under `Delete` policy:
-  1. The volume manager executes safe teardown on the volume directory (`safe_teardown_volume_dir`).
-  2. Only the specific volume directory allocated to that PVC is removed.
-  3. Sibling directories, parent paths, and unrelated host files remain completely untouched.
-  4. After successful directory cleanup, the `PersistentVolume` object is deleted from the API server.
-
----
-
-## 4. Filesystem Security and Unrelated Host Data Protection
-
-To protect the host operating system and unrelated workloads sharing the node:
-- **No Path Traversal**:
-  `safe_resolve_volume_path` and `safe_teardown_volume_dir` reject any subpaths containing:
-  - Parent directory traversal (`..`)
-  - Absolute paths (`/etc/...`)
-  - Null bytes (`\0`)
-  - Empty or root components
-- **Boundary Containment**:
-  Every volume directory must resolve strictly inside the configured `storage_path` or `shared_path`.
-- **Root Protection**:
-  Neither provisioning nor teardown can ever target the base storage root directory itself (`candidate == base_dir` is forbidden).
-
----
-
-## 5. Normal Host Path vs. `sharedFileSystemPath`
-
-- **Normal Path Mode**:
-  `config.storage_path` allocates volumes under `<basePath>/local-path-storage/<namespace>_<pvc-name>_<pv-name>`.
-- **Shared Filesystem Mode** (`sharedFileSystemPath`, upstream #79 / KS-79):
-  When `config.shared_path` is configured (e.g. NFS, shared cluster mount), volumes are allocated under `<sharedPath>/<namespace>_<pvc-name>_<pv-name>`, enabling multi-node shared storage.
-
-API deletion of a PVC is reconciled by marking its owned local-path PV `Released`
-only after no active pod references the claim. API lookup failures do not count as
-absence. The external provisioner then handles `Delete` through its BusyBox cleanup
-helper; `Retain` preserves the data. New native PVs explicitly set
-`volumeMode: Filesystem`, and release reconciliation supplies this default for
-older native PVs before handing them to the upstream provisioner.
+Linux uses host local directories. macOS uses the host directory inside the
+existing VM host share, with the same path visible to the guest. A live VM must
+verify a Pod write appears on the host and Delete removes that directory.
+Multi-node suite tests use one real in-process API and distinct temporary roots,
+not real Linux mounts or a qualified VM.

@@ -36,10 +36,10 @@ until_ok() {
     echo "Timed out: $* (evidence: $work)" >&2
     return 1
 }
-provisioner_ready() {
-    request "$api/api/v1/namespaces/local-path-storage/pods" > "$work/provisioner.json" || return 1
-    jq -e 'any(.items[]; .metadata.labels.app == "local-path-provisioner" and
-        .status.phase == "Running" and .status.containerStatuses[0].ready)' "$work/provisioner.json" >/dev/null
+storage_ready() {
+    request "$classes/local-path" > "$work/default-class.json" || return 1
+    request "$api/api/v1/pods" > "$work/storage-pods.json" || return 1
+    jq -e 'all(.items[]; .metadata.labels.app != "local-path-provisioner")' "$work/storage-pods.json" >/dev/null
 }
 pod_ready() {
     request "$pods/$1" > "$work/$1.json" || return 1
@@ -52,8 +52,8 @@ gone() {
         --key "$state/pki/admin.key" "$1") || return 1
     [ "$code" = 404 ]
 }
-until_ok provisioner_ready
-echo 'Storage provisioner is Running and Ready'
+until_ok storage_ready
+echo 'In-process storage class exists; no provisioner pods'
 node=$(request "$api/api/v1/nodes" | jq -er '.items[] | select(any(.status.conditions[]; .type == "Ready" and .status == "True")) | .metadata.name' | head -1)
 [ -n "$node" ]
 request "$classes/local-path" > "$work/default-class.json"

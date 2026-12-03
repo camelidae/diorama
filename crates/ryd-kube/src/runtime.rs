@@ -35,7 +35,7 @@ use ryd_portainer::service::PortainerService;
 use ryd_portainer::supervisor::PortainerAdapter;
 use ryd_proxy::{KubeProxyOptions, ProxyAdapter, ProxyMode, ProxyService};
 use ryd_storage::config::LocalPathConfig;
-use ryd_storage::service::LocalPathService;
+use ryd_storage::service::{LocalPathRole, LocalPathService};
 use ryd_storage::supervisor::LocalPathAdapter;
 use ryd_supervisor::{
     Adapter, ComponentKind, ComponentSpec, FailurePolicy, GraphError, LifecycleObserver,
@@ -604,7 +604,16 @@ impl NodeRuntime {
             dns_service,
         };
         builder = register_workload_path(builder, workload_ctx)?;
-        builder = register_local_path_if_enabled(builder, &client, timeout);
+        builder = register_local_path_if_enabled(
+            builder,
+            &client,
+            LocalPathNode {
+                name: &node_name,
+                role: LocalPathRole::Controller,
+                prerequisites: vec![COMPONENT_APISERVER.to_string()],
+            },
+            timeout,
+        );
         builder = register_operational_metrics(builder, &datastore_cfg, &pki_dir, timeout);
         builder = register_config_api_if_enabled(builder, &state_dir, config_path, host);
         builder = register_portainer_if_enabled(builder, client);
@@ -1054,19 +1063,20 @@ fn assemble_joined_controller(
             dns_service,
         },
     )?;
+    // The bootstrap controller already places claims; a joined controller
+    // only provisions and reclaims volumes on its own disk.
+    builder = register_local_path_if_enabled(
+        builder,
+        &client,
+        LocalPathNode {
+            name: node_name,
+            role: LocalPathRole::NodeAgent,
+            prerequisites: vec![COMPONENT_APISERVER.to_string()],
+        },
+        timeout,
+    );
     builder = register_operational_metrics(builder, &datastore_cfg, &pki_dir, timeout);
-    if builder.config().config().api.enabled {
-        let socket_path = if builder.config().config().api.socket_path.is_empty() {
-            state_dir.join("config.sock")
-        } else {
-            PathBuf::from(&builder.config().config().api.socket_path)
-        };
-        builder = builder.register_config_api(crate::config_api::ConfigApiServer::new(
-            socket_path,
-            config_path,
-            host,
-        ));
-    }
+    builder = register_config_api_if_enabled(builder, &state_dir, config_path, host);
     builder.build()
 }
 
@@ -1214,28 +1224,48 @@ fn assemble_worker_runtime(
                 .with_multi_node(true);
         builder = builder.register_kubelet(kubelet_service, runtime_id);
     }
+    let timeout = builder.policy.startup_timeout();
+    builder = register_local_path_if_enabled(
+        builder,
+        &admin_client,
+        LocalPathNode {
+            name: &worker_state.node_name,
+            role: LocalPathRole::NodeAgent,
+            prerequisites: Vec::new(),
+        },
+        timeout,
+    );
     builder = register_config_api_if_enabled(builder, state_dir, config_path, host);
     builder.build()
+}
+
+/// Identity and role of the node that runs in-process local-path storage.
+struct LocalPathNode<'a> {
+    name: &'a str,
+    role: LocalPathRole,
+    prerequisites: Vec<String>,
 }
 
 fn register_local_path_if_enabled(
     builder: RuntimeBuilder,
     client: &KubernetesApiClient,
+    node: LocalPathNode<'_>,
     timeout: std::time::Duration,
 ) -> RuntimeBuilder {
     if !builder.config().config().storage.local_path.enabled {
         return builder;
     }
-    let managed_containerd = builder
-        .registrations()
-        .iter()
-        .any(|registration| registration.spec.id == COMPONENT_CONTAINERD);
-    let storage_config = local_path_config(builder.config().config(), managed_containerd);
-    let storage_service = LocalPathService::new(storage_config, Arc::new(client.clone()));
+    let storage_config = LocalPathConfig::from_ryd_config(builder.config().config());
+    let storage_service = LocalPathService::new(
+        storage_config,
+        Arc::new(client.clone()),
+        node.name,
+        node.role,
+    );
     let storage_reg = LocalPathAdapter::registration(
         COMPONENT_LOCAL_PATH,
         storage_service,
-        vec![COMPONENT_APISERVER.to_string()],
+        node.prerequisites,
         timeout,
     );
     builder.register_component(storage_reg)
@@ -1676,19 +1706,6 @@ fn register_workload_path(
     }
 }
 
-fn local_path_config(config: &ryd_config::Config, managed_containerd: bool) -> LocalPathConfig {
-    let mut storage = LocalPathConfig::from_ryd_config(config);
-    // Only managed containerd imports these archives. External runtimes and
-    // oci-cri need the public image even when a containerd bundle is on disk.
-    if managed_containerd {
-        let images = ContainerdPaths::from_base(&config.path).images_dir;
-        storage.provisioner_image = ImageImportConfig::from_config(config, images)
-            .local_path_image()
-            .into();
-    }
-    storage
-}
-
 fn runtime_exit_code(cause: &StopCause) -> u8 {
     u8::from(!matches!(cause, StopCause::Requested))
 }
@@ -1698,37 +1715,19 @@ mod storage_config_tests {
     use super::*;
 
     #[test]
-    fn storage_image_matches_the_selected_runtime_and_preserves_storage_settings() {
+    fn storage_config_uses_the_state_dir_and_shared_path() {
         let root = tempfile::tempdir().unwrap();
         let mut config = ryd_config::Config {
             path: root.path().to_str().unwrap().into(),
             ..Default::default()
         };
         config.storage.local_path.shared_path = "/shared/volumes".into();
-        let public = "docker.io/rancher/local-path-provisioner:v0.0.36";
-        for managed_containerd in [false, true] {
-            let storage = local_path_config(&config, managed_containerd);
-            assert_eq!(storage.provisioner_image, public);
-            assert_eq!(
-                storage.storage_path,
-                root.path().join("local-path-storage").to_str().unwrap()
-            );
-            assert_eq!(storage.shared_path.as_deref(), Some("/shared/volumes"));
-        }
-
-        let images = ContainerdPaths::from_base(root.path()).images_dir;
-        std::fs::create_dir_all(&images).unwrap();
-        std::fs::write(
-            images.join("local-path-provisioner.tar.gz"),
-            b"bundled archive",
-        )
-        .unwrap();
+        let storage = LocalPathConfig::from_ryd_config(&config);
         assert_eq!(
-            local_path_config(&config, true).provisioner_image,
-            ryd_containerd::image::BUNDLED_LOCAL_PATH_IMAGE
+            storage.storage_path,
+            root.path().join("local-path-storage").to_str().unwrap()
         );
-        // A bundle on disk does not mean an external runtime or oci-cri loaded it.
-        assert_eq!(local_path_config(&config, false).provisioner_image, public);
+        assert_eq!(storage.shared_path.as_deref(), Some("/shared/volumes"));
     }
 }
 

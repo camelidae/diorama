@@ -130,7 +130,7 @@ jobs:
               test -x /offline/node/bin/ctr &&
               test -x /offline/node/cni/bin/bridge &&
               command -v rydctl &&
-              for image in coredns pause local-path-provisioner busybox; do
+              for image in coredns pause; do
                 test -s "/offline/node/images/$image.tar.gz" || exit 1
               done'
       - name: Qualify offline Jobs, upgrades and persistent volumes
@@ -142,9 +142,18 @@ jobs:
             "https://dl.k8s.io/release/v1.35.0/bin/linux/$BUNDLE_ARCH/kubectl.sha256" --output "$kubectl.sha256"
           printf '%s  %s\n' "$(cat "$kubectl.sha256")" "$kubectl" | sha256sum --check --strict
           chmod +x "$kubectl"
+          # BusyBox is a test workload only, not part of the storage/runtime bundle.
+          case "$BUNDLE_ARCH" in
+            amd64) fixture_digest=sha256:f97baa533a26513c453a362be331a43eb60214302f449c16571b23cea141dce4 ;;
+            arm64) fixture_digest=sha256:365a051f12e05767b598e643676f14a450fb678a75ccf2beb0052c95d5c73b83 ;;
+          esac
+          "$ASSETS_DIR/tools/crane" mutate --platform "linux/$BUNDLE_ARCH" \
+            --tag docker.io/library/busybox:latest --output "$RUNNER_TEMP/workload.tar" \
+            "docker.io/library/busybox@$fixture_digest"
+          gzip -n -c "$RUNNER_TEMP/workload.tar" > "$RUNNER_TEMP/workload.tar.gz"
           for mode in host container; do
             bash container/verify-offline.sh "ghcr.io/heimsbru/ryd:$RELEASE_VERSION" \
-              "$PWD/dist" "$RELEASE_VERSION" "$BUNDLE_ARCH" "$BINARY_DIR/rydctl" "$kubectl" "$mode"
+              "$PWD/dist" "$RELEASE_VERSION" "$BUNDLE_ARCH" "$BINARY_DIR/rydctl" "$kubectl" "$mode" "$RUNNER_TEMP/workload.tar.gz"
           done
       - name: Build and verify the slim GHCR container image
         env:

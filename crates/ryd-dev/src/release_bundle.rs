@@ -45,9 +45,6 @@ struct Sources {
     downloads: BTreeMap<String, Vec<Source>>,
     tools: BTreeMap<String, Source>,
     images: Vec<ImageSource>,
-    local_path_runtime: String,
-    local_path_reference: String,
-    local_path_license_sha256: String,
 }
 
 fn architecture(name: &str) -> Result<Architecture> {
@@ -143,17 +140,6 @@ fn gzip(source: &Path, destination: &Path) -> Result<()> {
 pub fn prepare(arch: &str, destination: &Path) -> Result<()> {
     architecture(arch)?;
     let sources: Sources = serde_json::from_str(INPUTS)?;
-    if !sources.local_path_runtime.contains("@sha256:")
-        || sources.local_path_reference
-            != catalog()
-                .iter()
-                .find(|e| e.id == AssetId::ImageLocalPath)
-                .ok_or("missing local-path catalog entry")?
-                .reference
-        || sources.local_path_license_sha256.len() != 64
-    {
-        return Err("invalid local-path provenance".into());
-    }
     if sources.schema_version != 1 {
         return Err("unsupported release input schema".into());
     }
@@ -193,12 +179,11 @@ pub fn prepare(arch: &str, destination: &Path) -> Result<()> {
         }
     }
     fs::create_dir_all(destination.join("images"))?;
-    for source in sources.images.iter().filter(|s| {
-        matches!(
-            s.id,
-            AssetId::ImageCoredns | AssetId::ImagePause | AssetId::ImageLocalPathHelper
-        )
-    }) {
+    for source in sources
+        .images
+        .iter()
+        .filter(|s| matches!(s.id, AssetId::ImageCoredns | AssetId::ImagePause))
+    {
         let digest = source
             .digests
             .get(arch)
@@ -503,30 +488,10 @@ pub fn build_images(
     architecture(arch)?;
     let sources: Sources = serde_json::from_str(INPUTS)?;
     let context = tempfile::tempdir()?;
-    fs::create_dir(context.path().join("licenses"))?;
-    fs::write(
-        context
-            .path()
-            .join("licenses/local-path-provisioner.LICENSE"),
-        include_bytes!("../../../container/licenses/local-path-provisioner.LICENSE"),
-    )?;
-    if sha256(
-        &context
-            .path()
-            .join("licenses/local-path-provisioner.LICENSE"),
-    )? != sources.local_path_license_sha256
-    {
-        return Err("local-path license checksum mismatch".into());
-    }
     copy_executable(installer, &context.path().join("ryd-addon"))?;
     let crane = assets.join("tools/crane");
     let mut provenance = Vec::new();
     for (id, name, recipe) in [
-        (
-            AssetId::ImageLocalPath,
-            "local-path",
-            include_str!("../../../container/Dockerfile.local-path"),
-        ),
         (
             AssetId::ImagePortainerAgent,
             "portainer-agent",
@@ -552,11 +517,7 @@ pub fn build_images(
             "{repository}@{}",
             source.digests.get(arch).ok_or("missing platform pin")?
         );
-        let reference = if id == AssetId::ImageLocalPath {
-            sources.local_path_reference.clone()
-        } else {
-            format!("ghcr.io/heimsbru/ryd-addon-{name}:{version}")
-        };
+        let reference = format!("ghcr.io/heimsbru/ryd-addon-{name}:{version}");
         let local = format!("{registry}/ryd-{name}:{version}");
         fs::write(context.path().join("Dockerfile"), recipe)?;
         run_checked(
@@ -567,8 +528,6 @@ pub fn build_images(
                     &format!("linux/{arch}"),
                     "--build-arg",
                     &format!("UPSTREAM={upstream}"),
-                    "--build-arg",
-                    &format!("RUNTIME={}", sources.local_path_runtime),
                     "--tag",
                     &local,
                 ])
@@ -592,10 +551,7 @@ pub fn build_images(
         )?;
         let destination = assets.join(AssetLayout::default_relative_path(id));
         gzip(&archive, &destination)?;
-        if id == AssetId::ImageLocalPath && fs::metadata(&destination)?.len() >= 25_000_000 {
-            return Err("local-path provisioner exceeds the 25 MB compressed ceiling".into());
-        }
-        provenance.push(json!({"image":reference,"upstream":upstream,"runtime":if id == AssetId::ImageLocalPath {Some(&sources.local_path_runtime)} else {None},"recipe_sha256":sha256(&context.path().join("Dockerfile"))?,"archive_sha256":sha256(&destination)?,"archive_bytes":fs::metadata(destination)?.len(),"installer_sha256":sha256(installer)?}));
+        provenance.push(json!({"image":reference,"upstream":upstream,"recipe_sha256":sha256(&context.path().join("Dockerfile"))?,"archive_sha256":sha256(&destination)?,"archive_bytes":fs::metadata(destination)?.len(),"installer_sha256":sha256(installer)?}));
     }
     fs::write(
         assets.join("build-provenance.json"),

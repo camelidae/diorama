@@ -85,7 +85,6 @@ pub enum RuntimePath {
     PortainerImage,
     CoreDnsImage,
     SandboxImage,
-    LocalPathImage,
     D2kImage,
     LocalPathStorage,
 }
@@ -178,10 +177,6 @@ const PATHS: &[(RuntimePath, &str)] = &[
         "containerd/images/coredns.tar.gz",
     ),
     (RuntimePath::SandboxImage, "containerd/images/pause.tar.gz"),
-    (
-        RuntimePath::LocalPathImage,
-        "containerd/images/local-path-provisioner.tar.gz",
-    ),
     (RuntimePath::D2kImage, "containerd/images/d2k.tar.gz"),
     (RuntimePath::LocalPathStorage, "local-path-storage"),
 ];

@@ -218,6 +218,11 @@ impl Node {
     }
 
     fn check_dns(&self) -> Result<()> {
+        // DNS probe image is a test fixture, not a storage dependency.
+        output(
+            self.ctr().args(["images", "pull", "docker.io/library/busybox:latest"]),
+            None,
+        )?;
         self.k(
             &[
                 "-n",

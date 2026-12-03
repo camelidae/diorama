@@ -14,8 +14,8 @@ installed file directly, while the outer archive supplies compression. Older
 schema-two zstd payloads and schema-one catalog encodings remain supported. See the
 [offline installation guide](../rydctl/README.md) and
 [pinned release inputs](../ryd-dev/release-inputs.json) for the current amd64/arm64
-builds. The smaller local-path image preserves the pinned upstream executable and
-licensing in a pinned Alpine runtime. Historical source obligations below describe
+builds. Local storage now runs in-process and has no image assets.
+Historical source obligations below describe
 the broader compatibility matrix, not the current release matrix.
 
 ## Source anchor index
@@ -62,12 +62,10 @@ locked payload. Versions and source revisions alone do not satisfy that requirem
 | fuse-overlayfs-snapshotter |standalone `containerd-fuse-overlayfs-grpc` v2.1.7|managed fallback capability; package separately from containerd|identity ELF (initial transport policy)|source entry-point hash/revision known; executable/build pins missing; R1:43,53–68|
 | image-coredns |docker.io/coredns/coredns:1.14.4|always bundled in online/offline embedded mode|gzip image archive|per-platform manifest/config/layer and archive hashes missing; G2,G3,G6|
 | image-pause |docker.io/portainer/pause:latest|always bundled in online/offline embedded mode|gzip image archive|mutable tag unresolved; unused3.10 variable is not a pin; G7|
-| image-local-path |ghcr.io/heimsbru/ryd-local-path-provisioner:v0.0.36-1|offline bundle; activation only with local storage|gzip image archive|per-platform pins missing; G3,G6|
-| image-local-path-helper |docker.io/library/busybox:latest (normalized alias of baseline `busybox`)|offline closure when local storage enabled; genuine provisioning needs it|proposed gzip image archive|mutable tag unresolved; absent from baseline downloader, required correction by E01; G8,R1:47|
 | image-portainer-agent |docker.io/portainer/agent:lts|offline default-agent bundle except RISC-V; activation only enabled default agent|gzip image archive|mutable tag unresolved; custom references are separate acquisition obligations; G3,G6|
 | image-d2k |docker.io/portainer/d2k:1.2.3|offline bundle only amd64/arm64; activation conditional|gzip image archive|per-platform pins missing; G3,G6|
 
-The table lists 12 executable roles and six workload-image roles. Reuse payload
+The table lists 12 executable roles and four workload-image roles. Reuse payload
 bytes across libc variants only after verifying ABI compatibility. The host
 provides the `fuse-overlayfs` executable.
 
@@ -91,7 +89,7 @@ Other explicitly modeled ownership records:
 `E` = all13 executable roles above in an embedded-dependency release supporting
 managed runtime, including the packaged optional fuse capability. Every selected
 ELF must match the row's architecture and ABI. `C/P` = CoreDNS and pause.
-`L/H` = local-path provisioner and its busybox helper. `A` = default agent.
+`A` = default agent.
 `D` = D2K. Optional images in a generic offline archive are available payloads,
 not permission to activate/import disabled components. Online omitted optional
 images remain catalogued as registry acquisition obligations. All rows are
@@ -100,21 +98,21 @@ obligations, not assertions that the payloads currently exist or are qualified.
 | Cell | Node architecture | ABI | Variant | Executable set | Bundled image set | OCI platform | Unavailable optional features |
 |---|---|---|---|---|---|---|---|
 |01|amd64|glibc|online|E|C/P|linux/amd64|none|
-|02|amd64|glibc|offline|E|C/P/L/H/A/D|linux/amd64|none|
+|02|amd64|glibc|offline|E|C/P/A/D|linux/amd64|none|
 |03|amd64|musl|online|E|C/P|linux/amd64|none|
-|04|amd64|musl|offline|E|C/P/L/H/A/D|linux/amd64|none|
+|04|amd64|musl|offline|E|C/P/A/D|linux/amd64|none|
 |05|arm64|glibc|online|E|C/P|linux/arm64|none|
-|06|arm64|glibc|offline|E|C/P/L/H/A/D|linux/arm64|none|
+|06|arm64|glibc|offline|E|C/P/A/D|linux/arm64|none|
 |07|arm64|musl|online|E|C/P|linux/arm64|none|
-|08|arm64|musl|offline|E|C/P/L/H/A/D|linux/arm64|none|
+|08|arm64|musl|offline|E|C/P/A/D|linux/arm64|none|
 |09|ARMv7 hard-float|glibc|online|E|C/P|linux/arm/v7|D2K disabled|
-|10|ARMv7 hard-float|glibc|offline|E|C/P/L/H/A|linux/arm/v7|D2K disabled|
+|10|ARMv7 hard-float|glibc|offline|E|C/P/A|linux/arm/v7|D2K disabled|
 |11|ARMv7 hard-float|musl|online|E|C/P|linux/arm/v7|D2K disabled|
-|12|ARMv7 hard-float|musl|offline|E|C/P/L/H/A|linux/arm/v7|D2K disabled|
+|12|ARMv7 hard-float|musl|offline|E|C/P/A|linux/arm/v7|D2K disabled|
 |13|riscv64|glibc|online|E|C/P|linux/riscv64|Portainer unavailable,D2K disabled|
-|14|riscv64|glibc|offline|E|C/P/L/H|linux/riscv64|Portainer unavailable,D2K disabled|
+|14|riscv64|glibc|offline|E|C/P|linux/riscv64|Portainer unavailable,D2K disabled|
 |15|riscv64|musl|online|E|C/P|linux/riscv64|Portainer unavailable,D2K disabled|
-|16|riscv64|musl|offline|E|C/P/L/H|linux/riscv64|Portainer unavailable,D2K disabled|
+|16|riscv64|musl|offline|E|C/P|linux/riscv64|Portainer unavailable,D2K disabled|
 
 External-dependency build mode is an additional dimension, not a17th architecture.
 The implemented `LegacyExternalDeps` scope only records the baseline empty
@@ -165,8 +163,8 @@ do not merge those development/test payloads into the production asset inventory
 
 1. Supervised official binaries replace former in-process Go/K3s components (E01).
 2. Standalone fuse plugin is separate from the official containerd bundle (E01).
-3. Add the missing local-path helper to offline closure (E01/E06/E18).
-4. Resolve mutable pause/agent/helper references to immutable content while keeping
+3. Local-path storage is in-process; no helper image is in offline closure.
+4. Resolve mutable pause/agent references to immutable content while keeping
    compatibility aliases. A tag spelling is never represented as a locked digest.
 5. Verify existing binaries and new input bytes instead of baseline's any-existing-
    file shortcut and hash TODO. Bounded decompression replaces unbounded ReadAll.

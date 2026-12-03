@@ -3,44 +3,18 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-/// Default timeout for deployment readiness polling.
+/// Default timeout for storage readiness checks.
 pub const DEFAULT_READINESS_TIMEOUT: Duration = Duration::from_mins(1);
 
 const fn default_readiness_timeout() -> Duration {
     DEFAULT_READINESS_TIMEOUT
 }
 
-/// Namespace where `local-path-provisioner` and its RBAC/ConfigMap/Deployment run.
-pub const LOCAL_PATH_NAMESPACE: &str = "local-path-storage";
-
-/// Name of the `ServiceAccount` used by `local-path-provisioner`.
-pub const LOCAL_PATH_SERVICE_ACCOUNT_NAME: &str = "local-path-provisioner-service-account";
-
-/// Name of the `Role` and `ClusterRole` for `local-path-provisioner`.
-pub const LOCAL_PATH_ROLE_NAME: &str = "local-path-provisioner-role";
-pub const LOCAL_PATH_CLUSTER_ROLE_NAME: &str = "local-path-provisioner-role";
-
-/// Name of the `RoleBinding` and `ClusterRoleBinding` for `local-path-provisioner`.
-pub const LOCAL_PATH_ROLE_BINDING_NAME: &str = "local-path-provisioner-bind";
-pub const LOCAL_PATH_CLUSTER_ROLE_BINDING_NAME: &str = "local-path-provisioner-bind";
-
-/// Name of the `ConfigMap` storing provisioner configuration and helper scripts.
-pub const LOCAL_PATH_CONFIGMAP_NAME: &str = "local-path-config";
-
-/// Name of the `Deployment` managing `local-path-provisioner`.
-pub const LOCAL_PATH_DEPLOYMENT_NAME: &str = "local-path-provisioner";
-
-/// Name of the default `StorageClass` created by `local-path-provisioner`.
+/// Name of the default `StorageClass` served by the in-process provisioner.
 pub const LOCAL_PATH_STORAGE_CLASS_NAME: &str = "local-path";
 
-/// Standard provisioner identifier registered with Kubernetes.
+/// Provisioner identifier recorded on the `StorageClass` and provisioned `PersistentVolumes`.
 pub const LOCAL_PATH_PROVISIONER_NAME: &str = "rancher.io/local-path";
-
-/// Default pinned image reference for `local-path-provisioner`.
-pub const DEFAULT_PROVISIONER_IMAGE: &str = "docker.io/rancher/local-path-provisioner:v0.0.36";
-
-/// Default helper pod container image.
-pub const DEFAULT_HELPER_IMAGE: &str = "docker.io/library/busybox:latest";
 
 /// Default directory name under cluster base path for host persistent storage.
 pub const DEFAULT_STORAGE_DIR_NAME: &str = "local-path-storage";
@@ -70,43 +44,22 @@ pub const STORAGE_PROVISIONED_BY_ANNOTATION: &str = "pv.kubernetes.io/provisione
 /// Standard annotation for marking default `StorageClass`.
 pub const IS_DEFAULT_CLASS_ANNOTATION: &str = "storageclass.kubernetes.io/is-default-class";
 
+/// Node label that `PersistentVolume` node affinity pins volumes to.
+pub const NODE_HOSTNAME_LABEL: &str = "kubernetes.io/hostname";
+
 /// Default `PersistentVolume` reclaim policy for the `local-path` `StorageClass`.
 pub const DEFAULT_RECLAIM_POLICY: &str = "Retain";
 
 /// Default volume binding mode for the `local-path` `StorageClass`.
 pub const DEFAULT_VOLUME_BINDING_MODE: &str = "WaitForFirstConsumer";
 
-/// Mount path for provisioner configuration inside the container.
-pub const DEFAULT_CONFIG_MOUNT_PATH: &str = "/etc/config/";
-
-/// Configuration file path inside the provisioner container.
-pub const DEFAULT_CONFIG_FILE_PATH: &str = "/etc/config/config.json";
-
-/// Label key applied to `local-path-provisioner` objects.
+/// Label key applied to objects managed by the local-path provisioner.
 pub const DEFAULT_APP_LABEL_KEY: &str = "app";
 
-/// Label value applied to `local-path-provisioner` objects.
+/// Label value applied to objects managed by the local-path provisioner.
 pub const DEFAULT_APP_LABEL_VALUE: &str = "local-path-provisioner";
 
-/// Sentinel key representing non-listed nodes in `nodePathMap`.
-pub const DEFAULT_NODE_PATH_KEY: &str = "DEFAULT_PATH_FOR_NON_LISTED_NODES";
-
-/// Default memory limit for the provisioner container (avoids historical OOM errors).
-pub const DEFAULT_MEMORY_LIMIT: &str = "128Mi";
-
-/// Default memory request for the provisioner container.
-pub const DEFAULT_MEMORY_REQUEST: &str = "32Mi";
-
-/// Default CPU request for the provisioner container.
-pub const DEFAULT_CPU_REQUEST: &str = "50m";
-
-/// Shell script placed in `setup` key of `local-path-config` `ConfigMap`.
-pub const DEFAULT_SETUP_SCRIPT: &str = "#!/bin/sh\nset -eu\nmkdir -m 0777 -p \"$VOL_DIR\"";
-
-/// Shell script placed in `teardown` key of `local-path-config` `ConfigMap`.
-pub const DEFAULT_TEARDOWN_SCRIPT: &str = "#!/bin/sh\nset -eu\nrm -rf \"$VOL_DIR\"";
-
-/// Storage configuration for local-path provisioner and `StorageClass` generation.
+/// Storage configuration for the in-process local-path provisioner.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 #[allow(clippy::struct_excessive_bools)]
@@ -117,15 +70,9 @@ pub struct LocalPathConfig {
     /// Host directory path for volume allocations when not using a shared filesystem.
     pub storage_path: String,
 
-    /// Optional shared filesystem path overriding `nodePathMap`.
+    /// Optional shared filesystem path used instead of `storage_path`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shared_path: Option<String>,
-
-    /// Container image for the `local-path-provisioner` deployment.
-    pub provisioner_image: String,
-
-    /// Container image for helper pods running setup and teardown commands.
-    pub helper_image: String,
 
     /// Reclaim policy for the default `StorageClass` (defaults to `Retain`).
     pub reclaim_policy: String,
@@ -144,7 +91,7 @@ pub struct LocalPathConfig {
     #[serde(default = "default_true")]
     pub csi_enabled: bool,
 
-    /// Timeout for deployment readiness polling.
+    /// Timeout for storage readiness checks.
     #[serde(default = "default_readiness_timeout")]
     pub readiness_timeout: Duration,
 }
@@ -155,8 +102,6 @@ impl Default for LocalPathConfig {
             enabled: true,
             storage_path: DEFAULT_BASE_STORAGE_PATH.to_string(),
             shared_path: None,
-            provisioner_image: DEFAULT_PROVISIONER_IMAGE.to_string(),
-            helper_image: DEFAULT_HELPER_IMAGE.to_string(),
             reclaim_policy: DEFAULT_RECLAIM_POLICY.to_string(),
             volume_binding_mode: DEFAULT_VOLUME_BINDING_MODE.to_string(),
             default_class: true,
@@ -174,7 +119,7 @@ impl LocalPathConfig {
         Self::default()
     }
 
-    /// Set timeout for deployment readiness polling.
+    /// Set timeout for storage readiness checks.
     #[must_use]
     pub fn with_readiness_timeout(mut self, timeout: Duration) -> Self {
         self.readiness_timeout = timeout;
@@ -202,20 +147,6 @@ impl LocalPathConfig {
             Some(p) if !p.trim().is_empty() => Some(p.trim().to_string()),
             _ => None,
         };
-        self
-    }
-
-    /// Set provisioner container image.
-    #[must_use]
-    pub fn with_provisioner_image(mut self, image: impl Into<String>) -> Self {
-        self.provisioner_image = image.into();
-        self
-    }
-
-    /// Set helper pod container image.
-    #[must_use]
-    pub fn with_helper_image(mut self, image: impl Into<String>) -> Self {
-        self.helper_image = image.into();
         self
     }
 
@@ -254,6 +185,31 @@ impl LocalPathConfig {
         self
     }
 
+    /// Effective host directory under which this node creates volume directories.
+    #[must_use]
+    pub fn effective_base_path(&self) -> &str {
+        self.shared_path.as_deref().unwrap_or(&self.storage_path)
+    }
+
+    /// Rejects reclaim policies and binding modes the provisioner does not implement.
+    pub fn validate(&self) -> crate::error::Result<()> {
+        if self.reclaim_policy != "Retain" && self.reclaim_policy != "Delete" {
+            return Err(crate::error::StorageError::InvalidConfiguration(format!(
+                "unsupported reclaim policy '{}': must be Retain or Delete",
+                self.reclaim_policy
+            )));
+        }
+        if self.volume_binding_mode != "WaitForFirstConsumer"
+            && self.volume_binding_mode != "Immediate"
+        {
+            return Err(crate::error::StorageError::InvalidConfiguration(format!(
+                "unsupported volume binding mode '{}': must be WaitForFirstConsumer or Immediate",
+                self.volume_binding_mode
+            )));
+        }
+        Ok(())
+    }
+
     /// Construct `LocalPathConfig` from a cluster-wide `ryd_config::Config`.
     #[must_use]
     pub fn from_ryd_config(config: &ryd_config::Config) -> Self {
@@ -272,14 +228,7 @@ impl LocalPathConfig {
             enabled: config.storage.local_path.enabled,
             storage_path,
             shared_path: shared,
-            provisioner_image: DEFAULT_PROVISIONER_IMAGE.to_string(),
-            helper_image: DEFAULT_HELPER_IMAGE.to_string(),
-            reclaim_policy: DEFAULT_RECLAIM_POLICY.to_string(),
-            volume_binding_mode: DEFAULT_VOLUME_BINDING_MODE.to_string(),
-            default_class: true,
-            allow_volume_expansion: DEFAULT_ALLOW_VOLUME_EXPANSION,
-            csi_enabled: true,
-            readiness_timeout: DEFAULT_READINESS_TIMEOUT,
+            ..Self::default()
         }
     }
 }

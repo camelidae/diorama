@@ -14,8 +14,6 @@ pub enum AssetId {
     FuseOverlayfsSnapshotter,
     ImageCoredns,
     ImagePause,
-    ImageLocalPath,
-    ImageLocalPathHelper,
     ImagePortainerAgent,
     ImageD2k,
     ImageRyd,
@@ -40,7 +38,7 @@ pub struct CatalogEntry {
     pub reference: &'static str,
     pub encoding: Encoding,
 }
-const ENTRIES: [CatalogEntry; 15] = [
+const ENTRIES: [CatalogEntry; 13] = [
     entry(
         AssetId::Containerd,
         "containerd/43aa4ea134f3e50791b8537c48a18303f0fcc775",
@@ -79,14 +77,6 @@ const ENTRIES: [CatalogEntry; 15] = [
     ),
     image(AssetId::ImageCoredns, "docker.io/coredns/coredns:1.14.4"),
     image(AssetId::ImagePause, "docker.io/portainer/pause:latest"),
-    image(
-        AssetId::ImageLocalPath,
-        "ghcr.io/heimsbru/ryd-local-path-provisioner:v0.0.36-1",
-    ),
-    image(
-        AssetId::ImageLocalPathHelper,
-        "docker.io/library/busybox:latest",
-    ),
     image(
         AssetId::ImagePortainerAgent,
         "docker.io/portainer/agent:lts",

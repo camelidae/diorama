@@ -1,20 +1,17 @@
 use serde::{Deserialize, Serialize};
 
-/// Health and readiness report for the local-path storage provisioner.
+/// Health and readiness report for in-process local-path storage.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LocalPathHealthReport {
-    /// True if storage is running and ready (or disabled).
+    /// True if storage can serve claims on this node (or storage is disabled).
     pub is_healthy: bool,
 
-    /// Whether the `local-path-provisioner` deployment exists in the cluster.
-    pub deployment_found: bool,
+    /// Whether the `local-path` `StorageClass` exists in the cluster.
+    pub storage_class_found: bool,
 
-    /// Number of ready provisioner pod replicas.
-    pub ready_replicas: i32,
+    /// Whether this node's storage root exists and accepts writes.
+    pub storage_root_writable: bool,
 
-    /// Desired replica count.
-    pub desired_replicas: i32,
-
-    /// Descriptive summary of provisioner health.
+    /// Descriptive summary of storage health.
     pub message: String,
 }

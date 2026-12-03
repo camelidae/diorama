@@ -2,14 +2,14 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use tracing::{info, warn};
+use tracing::{debug, info, warn};
 
 use ryd_apiserver::KubernetesApiClient;
 use ryd_apiserver::time::now_rfc3339;
 
 use crate::config::{
     IS_DEFAULT_CLASS_ANNOTATION, LOCAL_PATH_PROVISIONER_NAME, LOCAL_PATH_STORAGE_CLASS_NAME,
-    LocalPathConfig, PV_PROTECTION_FINALIZER, PVC_PROTECTION_FINALIZER,
+    LocalPathConfig, NODE_HOSTNAME_LABEL, PV_PROTECTION_FINALIZER, PVC_PROTECTION_FINALIZER,
     STORAGE_PROVISIONED_BY_ANNOTATION, VOLUME_SELECTED_NODE_ANNOTATION,
 };
 use crate::error::{Result, StorageError};
@@ -17,6 +17,40 @@ use crate::manifests::{
     generate_csi_driver, generate_csi_node, generate_csi_storage_capacity,
     generate_volume_attachment, generate_volume_attributes_class, provisioner_labels,
 };
+
+struct ClaimRef<'a> {
+    namespace: &'a str,
+    name: &'a str,
+    uid: &'a str,
+}
+
+/// Names of the `PersistentVolumeClaims` a Pod mounts.
+pub fn pod_claim_names(pod: &Value) -> impl Iterator<Item = &str> {
+    pod.pointer("/spec/volumes")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|vol| {
+            vol.pointer("/persistentVolumeClaim/claimName")
+                .and_then(Value::as_str)
+        })
+}
+
+/// Names of every namespace, always including `default`.
+pub async fn list_namespace_names(client: &KubernetesApiClient) -> Result<Vec<String>> {
+    let list = client.list_namespaces().await?;
+    let mut names: Vec<String> = list["items"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|ns| ns.pointer("/metadata/name").and_then(Value::as_str))
+        .map(ToString::to_string)
+        .collect();
+    if !names.iter().any(|name| name == "default") {
+        names.push("default".to_string());
+    }
+    Ok(names)
+}
 
 /// Action taken during persistent volume claim deletion and reclaim.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -171,35 +205,184 @@ pub fn safe_teardown_volume_dir(base_dir: &Path, vol_dir: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Volume provisioner and binding manager for local-path storage.
+/// `StorageClass` settings that apply to a claim served by this provisioner.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClaimClass {
+    /// Name of the `StorageClass` the claim resolves to.
+    pub name: String,
+    /// `PersistentVolume` reclaim policy (`Retain` or `Delete`).
+    pub reclaim_policy: String,
+    /// `WaitForFirstConsumer` or `Immediate`.
+    pub binding_mode: String,
+}
+
+/// Resolves the local-path `StorageClass` that serves `pvc`.
 ///
-/// Implements:
-/// - First-consumer volume binding (`WaitForFirstConsumer`).
-/// - Placement integration (binding only when pod is scheduled to a node).
-/// - Normal host path vs `sharedFileSystemPath` volume creation.
-/// - Volume directory boundary protection ensuring no unrelated host data is touched.
-/// - Reclaim execution for `Retain` and `Delete` policies.
+/// Returns `None` when the claim disables dynamic provisioning (`""`), names a
+/// class of another provisioner, or names a class that does not exist. A claim
+/// without `storageClassName` uses the default class when it is a local-path class.
+pub async fn resolve_claim_class(
+    client: &KubernetesApiClient,
+    config: &LocalPathConfig,
+    pvc: &Value,
+) -> Result<Option<ClaimClass>> {
+    let class_doc = match pvc
+        .pointer("/spec/storageClassName")
+        .and_then(Value::as_str)
+    {
+        Some("") => return Ok(None),
+        Some(name) => match client.get_storage_class(name).await {
+            Ok(doc) => doc,
+            Err(ryd_apiserver::ApiserverError::NotFound { .. })
+                if name == LOCAL_PATH_STORAGE_CLASS_NAME =>
+            {
+                return Ok(Some(ClaimClass {
+                    name: name.to_string(),
+                    reclaim_policy: config.reclaim_policy.clone(),
+                    binding_mode: config.volume_binding_mode.clone(),
+                }));
+            },
+            Err(ryd_apiserver::ApiserverError::NotFound { .. }) => return Ok(None),
+            Err(err) => return Err(err.into()),
+        },
+        None => {
+            let list = client.list_storage_classes().await?;
+            let default = list["items"].as_array().into_iter().flatten().find(|sc| {
+                sc.pointer("/metadata/annotations")
+                    .and_then(|a| a.get(IS_DEFAULT_CLASS_ANNOTATION))
+                    .and_then(Value::as_str)
+                    == Some("true")
+            });
+            match default {
+                Some(doc) => doc.clone(),
+                None => return Ok(None),
+            }
+        },
+    };
+    if class_doc["provisioner"].as_str() != Some(LOCAL_PATH_PROVISIONER_NAME) {
+        return Ok(None);
+    }
+    Ok(Some(ClaimClass {
+        name: class_doc["metadata"]["name"]
+            .as_str()
+            .unwrap_or(LOCAL_PATH_STORAGE_CLASS_NAME)
+            .to_string(),
+        reclaim_policy: class_doc["reclaimPolicy"]
+            .as_str()
+            .unwrap_or(&config.reclaim_policy)
+            .to_string(),
+        binding_mode: class_doc["volumeBindingMode"]
+            .as_str()
+            .unwrap_or(&config.volume_binding_mode)
+            .to_string(),
+    }))
+}
+
+/// Node recorded in a claim's `volume.kubernetes.io/selected-node` annotation.
+#[must_use]
+pub fn selected_node(pvc: &Value) -> Option<&str> {
+    pvc.pointer("/metadata/annotations")
+        .and_then(|a| a.get(VOLUME_SELECTED_NODE_ANNOTATION))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|node| !node.is_empty())
+}
+
+/// Volume name a claim is bound to, if any.
+#[must_use]
+pub fn bound_volume_name(pvc: &Value) -> Option<&str> {
+    pvc.pointer("/spec/volumeName")
+        .and_then(Value::as_str)
+        .filter(|name| !name.is_empty())
+}
+
+/// Node that owns a local-path `PersistentVolume`.
+///
+/// The `kubernetes.io/hostname` node affinity is authoritative; the
+/// selected-node annotation is only consulted when the affinity is absent.
+#[must_use]
+pub fn volume_owner(pv: &Value) -> Option<&str> {
+    let terms = pv
+        .pointer("/spec/nodeAffinity/required/nodeSelectorTerms")
+        .and_then(Value::as_array);
+    let from_affinity = terms.into_iter().flatten().find_map(|term| {
+        term["matchExpressions"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|expr| {
+                expr["key"].as_str() == Some(NODE_HOSTNAME_LABEL)
+                    && expr["operator"].as_str() == Some("In")
+            })
+            .and_then(|expr| expr["values"].get(0))
+            .and_then(Value::as_str)
+    });
+    from_affinity.or_else(|| {
+        pv.pointer("/metadata/annotations")
+            .and_then(|a| a.get(VOLUME_SELECTED_NODE_ANNOTATION))
+            .and_then(Value::as_str)
+    })
+}
+
+fn is_local_path_volume(pv: &Value) -> bool {
+    pv.pointer("/metadata/annotations")
+        .and_then(|a| a.get(STORAGE_PROVISIONED_BY_ANNOTATION))
+        .and_then(Value::as_str)
+        == Some(LOCAL_PATH_PROVISIONER_NAME)
+}
+
+fn create_volume_dir(vol_dir: &Path) -> Result<()> {
+    std::fs::create_dir_all(vol_dir)?;
+    let meta = std::fs::symlink_metadata(vol_dir)?;
+    if meta.file_type().is_symlink() || !meta.is_dir() {
+        return Err(StorageError::PathSecurityViolation(format!(
+            "volume path {} is not a plain directory",
+            vol_dir.display()
+        )));
+    }
+    // Matches the upstream setup script (`mkdir -m 0777`) so non-root
+    // containers can write to a freshly provisioned volume.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(vol_dir, std::fs::Permissions::from_mode(0o777))?;
+    }
+    Ok(())
+}
+
+/// Node-scoped volume provisioner and reclaimer for local-path storage.
+///
+/// Every node runs one manager for its own node name and storage root. A
+/// manager only creates directories and `PersistentVolumes` for claims whose
+/// selected node is its own node, and only reclaims volumes whose node affinity
+/// names its own node. Names are deterministic (`pvc-<uid>`) and API writes are
+/// guarded by `resourceVersion`, so retries and restarts converge.
 #[derive(Debug, Clone)]
 pub struct LocalPathVolumeManager {
     config: LocalPathConfig,
     client: KubernetesApiClient,
+    node_name: String,
 }
 
 impl LocalPathVolumeManager {
-    /// Create a new `LocalPathVolumeManager` with the specified configuration and API client.
+    /// Create a manager that acts for `node_name`.
     #[must_use]
-    pub fn new(config: LocalPathConfig, client: KubernetesApiClient) -> Self {
-        Self { config, client }
+    pub fn new(
+        config: LocalPathConfig,
+        client: KubernetesApiClient,
+        node_name: impl Into<String>,
+    ) -> Self {
+        Self {
+            config,
+            client,
+            node_name: node_name.into(),
+        }
     }
 
     /// Effective base directory for volume provisioning (shared path or standard storage path).
     #[must_use]
     pub fn effective_base_path(&self) -> PathBuf {
-        if let Some(ref shared) = self.config.shared_path {
-            PathBuf::from(shared)
-        } else {
-            PathBuf::from(&self.config.storage_path)
-        }
+        PathBuf::from(self.config.effective_base_path())
     }
 
     /// Access reference to current configuration.
@@ -214,517 +397,420 @@ impl LocalPathVolumeManager {
         &self.client
     }
 
-    async fn resolve_default_storage_class(&self) -> (String, String, String) {
-        let mut default_name = LOCAL_PATH_STORAGE_CLASS_NAME.to_string();
-        let mut policy = self.config.reclaim_policy.clone();
-        let mut mode = self.config.volume_binding_mode.clone();
-
-        let Ok(sc_list) = self.client.list_storage_classes().await else {
-            return (default_name, policy, mode);
-        };
-        let Some(items) = sc_list.get("items").and_then(Value::as_array) else {
-            return (default_name, policy, mode);
-        };
-        for item in items {
-            let is_default = item
-                .get("metadata")
-                .and_then(|m| m.get("annotations"))
-                .and_then(|a| a.get(IS_DEFAULT_CLASS_ANNOTATION))
-                .and_then(Value::as_str)
-                == Some("true");
-            if !is_default {
-                continue;
-            }
-            if let Some(name) = item.pointer("/metadata/name").and_then(Value::as_str) {
-                default_name = name.to_string();
-            }
-            if let Some(p) = item.get("reclaimPolicy").and_then(Value::as_str) {
-                policy = p.to_string();
-            }
-            if let Some(m) = item.get("volumeBindingMode").and_then(Value::as_str) {
-                mode = m.to_string();
-            }
-            break;
-        }
-        (default_name, policy, mode)
+    /// Node this manager provisions and reclaims volumes for.
+    #[must_use]
+    pub fn node_name(&self) -> &str {
+        &self.node_name
     }
 
-    /// Provision a persistent volume for a PVC, placing it on the designated node.
-    #[allow(clippy::too_many_lines, clippy::similar_names, clippy::collapsible_if)]
+    fn ensure_enabled(&self) -> Result<()> {
+        if self.config.enabled {
+            Ok(())
+        } else {
+            Err(StorageError::Disabled)
+        }
+    }
+
+    fn ensure_owner(&self, node: &str, what: &str) -> Result<()> {
+        if node.trim() == self.node_name {
+            Ok(())
+        } else {
+            Err(StorageError::NotVolumeOwner(format!(
+                "{what} belongs to node '{}', not '{}'",
+                node.trim(),
+                self.node_name
+            )))
+        }
+    }
+
+    /// Provision a volume for a claim placed on this manager's node and bind the claim.
+    ///
+    /// `node_name` must be this manager's node, and so must the claim's
+    /// selected-node annotation when it is already set.
+    #[allow(clippy::similar_names)]
     pub async fn provision_volume_for_pvc(
         &self,
         pvc_namespace: &str,
         pvc_name: &str,
         node_name: &str,
     ) -> Result<Value> {
-        if !self.config.enabled {
-            return Err(StorageError::Disabled);
+        self.ensure_enabled()?;
+        self.ensure_owner(node_name, &format!("placement of PVC '{pvc_name}'"))?;
+        let pvc = self.client.get_pvc(pvc_namespace, pvc_name).await?;
+        if let Some(volume) = bound_volume_name(&pvc) {
+            return Ok(self.client.get_pv(volume).await?);
         }
-
-        let mut pvc = self.client.get_pvc(pvc_namespace, pvc_name).await?;
-
-        // If already bound, return existing PV
-        let phase = pvc
-            .get("status")
-            .and_then(|s| s.get("phase"))
-            .and_then(Value::as_str);
-        let bound_vol = pvc
-            .get("spec")
-            .and_then(|s| s.get("volumeName"))
-            .and_then(Value::as_str);
-        if let (Some("Bound"), Some(vol_name)) = (phase, bound_vol) {
-            if let Ok(pv) = self.client.get_pv(vol_name).await {
-                return Ok(pv);
-            }
+        if let Some(selected) = selected_node(&pvc) {
+            self.ensure_owner(selected, &format!("PVC '{pvc_name}'"))?;
         }
-
-        // Validate and resolve storage class:
-        // - Some(""): disables dynamic provisioning in Kubernetes
-        // - Some(name): match local-path or custom storage class registered with our provisioner
-        // - None: resolve default StorageClass from cluster, or fallback to configured default
-        let requested_sc = pvc
-            .get("spec")
-            .and_then(|s| s.get("storageClassName"))
-            .and_then(Value::as_str);
-
-        let (effective_sc_name, reclaim_policy, volume_binding_mode) = match requested_sc {
-            Some("") => {
-                return Err(StorageError::VolumeBindingFailed(format!(
-                    "PVC '{pvc_name}' has empty storageClassName (dynamic provisioning disabled)"
-                )));
-            },
-            Some(LOCAL_PATH_STORAGE_CLASS_NAME) => (
-                LOCAL_PATH_STORAGE_CLASS_NAME.to_string(),
-                self.config.reclaim_policy.clone(),
-                self.config.volume_binding_mode.clone(),
-            ),
-            Some(other) => match self.client.get_storage_class(other).await {
-                Ok(sc_doc) => {
-                    let provisioner = sc_doc
-                        .get("provisioner")
-                        .and_then(Value::as_str)
-                        .unwrap_or("");
-                    if provisioner != LOCAL_PATH_PROVISIONER_NAME {
-                        return Err(StorageError::VolumeBindingFailed(format!(
-                            "PVC '{pvc_name}' requests unsupported StorageClass '{other}' with provisioner '{provisioner}'"
-                        )));
-                    }
-                    let policy = sc_doc
-                        .get("reclaimPolicy")
-                        .and_then(Value::as_str)
-                        .unwrap_or(&self.config.reclaim_policy)
-                        .to_string();
-                    let mode = sc_doc
-                        .get("volumeBindingMode")
-                        .and_then(Value::as_str)
-                        .unwrap_or(&self.config.volume_binding_mode)
-                        .to_string();
-                    (other.to_string(), policy, mode)
-                },
-                Err(_) => {
-                    return Err(StorageError::VolumeBindingFailed(format!(
-                        "PVC '{pvc_name}' requests StorageClass '{other}' which was not found"
-                    )));
-                },
-            },
-            None => self.resolve_default_storage_class().await,
-        };
-
-        // Node placement & WaitForFirstConsumer resolution:
-        // 1. Explicit node_name argument (e.g. from scheduled pod)
-        // 2. Or pre-existing volume.kubernetes.io/selected-node annotation on PVC
-        let effective_node = if !node_name.trim().is_empty() {
-            node_name.trim().to_string()
-        } else if let Some(selected) = pvc
-            .pointer("/metadata/annotations/volume.kubernetes.io~1selected-node")
-            .and_then(Value::as_str)
-            .filter(|s| !s.trim().is_empty())
-        {
-            selected.to_string()
-        } else if volume_binding_mode == "WaitForFirstConsumer" {
+        let Some(class) = resolve_claim_class(&self.client, &self.config, &pvc).await? else {
             return Err(StorageError::VolumeBindingFailed(format!(
-                "cannot provision volume for PVC '{pvc_name}' without node placement (WaitForFirstConsumer waiting)"
+                "PVC '{pvc_name}' has an empty storageClassName (dynamic provisioning disabled) \
+                 or requests a StorageClass not served by {LOCAL_PATH_PROVISIONER_NAME}"
             )));
-        } else {
-            return Err(StorageError::VolumeBindingFailed(
-                "cannot provision volume without node placement".to_string(),
-            ));
         };
-
-        let pvc_uid = pvc
-            .get("metadata")
-            .and_then(|m| m.get("uid"))
-            .and_then(Value::as_str)
-            .ok_or_else(|| {
-                StorageError::VolumeBindingFailed(format!(
-                    "PVC '{pvc_name}' in namespace '{pvc_namespace}' is missing metadata.uid"
-                ))
-            })?;
-
-        let base_dir = self.effective_base_path();
+        let pvc_uid = pvc["metadata"]["uid"].as_str().ok_or_else(|| {
+            StorageError::VolumeBindingFailed(format!(
+                "PVC '{pvc_name}' in namespace '{pvc_namespace}' is missing metadata.uid"
+            ))
+        })?;
         let pv_name = format!("pvc-{pvc_uid}");
         let dir_name = format!("{pvc_namespace}_{pvc_name}_{pv_name}");
+        let vol_dir = safe_resolve_volume_path(&self.effective_base_path(), &dir_name)?;
+        create_volume_dir(&vol_dir)?;
 
-        let vol_dir = safe_resolve_volume_path(&base_dir, &dir_name)?;
-
-        // Recover existing deterministic PV if it was created in a previous attempt
-        if let Ok(existing_pv) = self.client.get_pv(&pv_name).await {
-            let claim_ns = existing_pv
-                .pointer("/spec/claimRef/namespace")
-                .and_then(Value::as_str);
-            let claim_name = existing_pv
-                .pointer("/spec/claimRef/name")
-                .and_then(Value::as_str);
-            if claim_ns != Some(pvc_namespace) || claim_name != Some(pvc_name) {
-                return Err(StorageError::VolumeBindingFailed(format!(
-                    "PV '{pv_name}' already exists with mismatched claimRef ({claim_ns:?}/{claim_name:?})"
-                )));
-            }
-
-            std::fs::create_dir_all(&vol_dir)?;
-
-            if let Some(spec) = pvc.get_mut("spec").and_then(Value::as_object_mut) {
-                spec.insert("volumeName".to_string(), json!(pv_name));
-            }
-            if let Some(meta) = pvc.get_mut("metadata").and_then(Value::as_object_mut) {
-                let annotations = meta
-                    .entry("annotations".to_string())
-                    .or_insert_with(|| json!({}));
-                if let Some(ann) = annotations.as_object_mut() {
-                    ann.insert(
-                        VOLUME_SELECTED_NODE_ANNOTATION.to_string(),
-                        json!(effective_node),
-                    );
+        let claim = ClaimRef {
+            namespace: pvc_namespace,
+            name: pvc_name,
+            uid: pvc_uid,
+        };
+        let pv = match self.client.get_pv(&pv_name).await {
+            Ok(existing) => existing,
+            Err(ryd_apiserver::ApiserverError::NotFound { .. }) => {
+                let doc = self.volume_document(&pvc, &pv_name, &vol_dir, &class, &claim);
+                match self.client.create_pv(doc).await {
+                    Ok(created) => created,
+                    // A concurrent attempt may have created the deterministic PV first.
+                    Err(err) => self.client.get_pv(&pv_name).await.map_err(|_| err)?,
                 }
-                let finalizers = meta
-                    .entry("finalizers".to_string())
-                    .or_insert_with(|| json!([]));
-                if let Some(arr) = finalizers.as_array_mut()
-                    && !arr
-                        .iter()
-                        .any(|v| v.as_str() == Some(PVC_PROTECTION_FINALIZER))
-                {
-                    arr.push(json!(PVC_PROTECTION_FINALIZER));
-                }
-            }
-            if let Some(status) = pvc.get_mut("status").and_then(Value::as_object_mut) {
-                status.insert("phase".to_string(), json!("Bound"));
-            } else if let Some(pvc_obj) = pvc.as_object_mut() {
-                pvc_obj.insert("status".to_string(), json!({ "phase": "Bound" }));
-            }
-            self.client.update_pvc(pvc_namespace, pvc_name, pvc).await?;
-            return Ok(existing_pv);
+            },
+            Err(err) => return Err(err.into()),
+        };
+        self.verify_volume_claim(&pv, &claim)?;
+        self.bind_claim(pvc, &pv_name).await?;
+        info!(
+            "provisioned and bound volume {pv_name} on node {} at {}",
+            self.node_name,
+            vol_dir.display()
+        );
+        Ok(pv)
+    }
+
+    fn verify_volume_claim(&self, pv: &Value, claim: &ClaimRef<'_>) -> Result<()> {
+        let pv_name = pv["metadata"]["name"].as_str().unwrap_or_default();
+        let claim_ref = &pv["spec"]["claimRef"];
+        let matches = claim_ref["namespace"].as_str() == Some(claim.namespace)
+            && claim_ref["name"].as_str() == Some(claim.name)
+            && claim_ref["uid"].as_str().is_none_or(|uid| uid == claim.uid);
+        if !matches {
+            return Err(StorageError::VolumeBindingFailed(format!(
+                "PV '{pv_name}' already exists with mismatched claimRef ({:?}/{:?}/{:?})",
+                claim_ref["namespace"].as_str(),
+                claim_ref["name"].as_str(),
+                claim_ref["uid"].as_str(),
+            )));
         }
+        let owner = volume_owner(pv).unwrap_or_default();
+        self.ensure_owner(owner, &format!("PV '{pv_name}'"))
+    }
 
-        // Create volume directory with 0777 permissions (per setup script)
-        std::fs::create_dir_all(&vol_dir)?;
-
+    fn volume_document(
+        &self,
+        pvc: &Value,
+        pv_name: &str,
+        vol_dir: &Path,
+        class: &ClaimClass,
+        claim: &ClaimRef<'_>,
+    ) -> Value {
         let capacity = pvc
-            .get("spec")
-            .and_then(|s| s.get("resources"))
-            .and_then(|r| r.get("requests"))
-            .and_then(|req| req.get("storage"))
+            .pointer("/spec/resources/requests/storage")
             .cloned()
             .unwrap_or_else(|| json!("1Gi"));
-
         let access_modes = pvc
-            .get("spec")
-            .and_then(|s| s.get("accessModes"))
+            .pointer("/spec/accessModes")
             .cloned()
             .unwrap_or_else(|| json!(["ReadWriteOnce"]));
-
-        let pv_doc = json!({
+        json!({
             "apiVersion": "v1",
             "kind": "PersistentVolume",
             "metadata": {
                 "name": pv_name,
                 "annotations": {
                     STORAGE_PROVISIONED_BY_ANNOTATION: LOCAL_PATH_PROVISIONER_NAME,
-                    VOLUME_SELECTED_NODE_ANNOTATION: effective_node,
+                    VOLUME_SELECTED_NODE_ANNOTATION: self.node_name,
                 },
                 "finalizers": [PV_PROTECTION_FINALIZER],
                 "labels": provisioner_labels(),
             },
             "spec": {
-                "capacity": {
-                    "storage": capacity,
-                },
+                "capacity": { "storage": capacity },
                 "accessModes": access_modes,
                 "volumeMode": "Filesystem",
-                "persistentVolumeReclaimPolicy": reclaim_policy,
-                "storageClassName": effective_sc_name,
-                "local": {
-                    "path": vol_dir.display().to_string(),
-                },
+                "persistentVolumeReclaimPolicy": class.reclaim_policy,
+                "storageClassName": class.name,
+                "local": { "path": vol_dir.display().to_string() },
                 "nodeAffinity": {
                     "required": {
-                        "nodeSelectorTerms": [
-                            {
-                                "matchExpressions": [
-                                    {
-                                        "key": "kubernetes.io/hostname",
-                                        "operator": "In",
-                                        "values": [&effective_node]
-                                    }
-                                ]
-                            }
-                        ]
+                        "nodeSelectorTerms": [{
+                            "matchExpressions": [{
+                                "key": NODE_HOSTNAME_LABEL,
+                                "operator": "In",
+                                "values": [self.node_name],
+                            }]
+                        }]
                     }
                 },
                 "claimRef": {
                     "apiVersion": "v1",
                     "kind": "PersistentVolumeClaim",
-                    "namespace": pvc_namespace,
-                    "name": pvc_name,
-                    "uid": pvc_uid,
+                    "namespace": claim.namespace,
+                    "name": claim.name,
+                    "uid": claim.uid,
                 }
             },
-            "status": {
-                "phase": "Bound"
-            }
-        });
-
-        let created_pv = self.client.create_pv(pv_doc).await?;
-
-        // Update PVC to Bound status referencing the newly created PV with protection finalizer
-        if let Some(spec) = pvc.get_mut("spec").and_then(Value::as_object_mut) {
-            spec.insert("volumeName".to_string(), json!(pv_name));
-        }
-        if let Some(meta) = pvc.get_mut("metadata").and_then(Value::as_object_mut) {
-            let annotations = meta
-                .entry("annotations".to_string())
-                .or_insert_with(|| json!({}));
-            if let Some(ann) = annotations.as_object_mut() {
-                ann.insert(
-                    VOLUME_SELECTED_NODE_ANNOTATION.to_string(),
-                    json!(effective_node),
-                );
-            }
-            let finalizers = meta
-                .entry("finalizers".to_string())
-                .or_insert_with(|| json!([]));
-            if let Some(arr) = finalizers.as_array_mut()
-                && !arr
-                    .iter()
-                    .any(|v| v.as_str() == Some(PVC_PROTECTION_FINALIZER))
-            {
-                arr.push(json!(PVC_PROTECTION_FINALIZER));
-            }
-        }
-        if let Some(status) = pvc.get_mut("status").and_then(Value::as_object_mut) {
-            status.insert("phase".to_string(), json!("Bound"));
-        } else if let Some(pvc_obj) = pvc.as_object_mut() {
-            pvc_obj.insert("status".to_string(), json!({ "phase": "Bound" }));
-        }
-
-        self.client.update_pvc(pvc_namespace, pvc_name, pvc).await?;
-        info!(
-            "provisioned and bound volume {} on node {} at {}",
-            pv_name,
-            effective_node,
-            vol_dir.display()
-        );
-
-        Ok(created_pv)
+            "status": { "phase": "Bound" }
+        })
     }
 
-    /// Trigger first-consumer volume binding for all PVCs referenced by a Pod.
-    ///
-    /// Requires that the Pod has been assigned a `spec.nodeName` (placement integration).
+    /// Binds the claim to `pv_name`. The write carries the claim's
+    /// `resourceVersion`, so a stale copy fails and is retried on the next pass.
+    async fn bind_claim(&self, mut pvc: Value, pv_name: &str) -> Result<Value> {
+        let namespace = pvc["metadata"]["namespace"]
+            .as_str()
+            .unwrap_or_default()
+            .to_string();
+        let name = pvc["metadata"]["name"]
+            .as_str()
+            .unwrap_or_default()
+            .to_string();
+        pvc["spec"]["volumeName"] = json!(pv_name);
+        if !pvc["metadata"]["annotations"].is_object() {
+            pvc["metadata"]["annotations"] = json!({});
+        }
+        pvc["metadata"]["annotations"][VOLUME_SELECTED_NODE_ANNOTATION] = json!(self.node_name);
+        if !pvc["metadata"]["finalizers"].is_array() {
+            pvc["metadata"]["finalizers"] = json!([]);
+        }
+        if let Some(finalizers) = pvc["metadata"]["finalizers"].as_array_mut()
+            && !finalizers
+                .iter()
+                .any(|f| f.as_str() == Some(PVC_PROTECTION_FINALIZER))
+        {
+            finalizers.push(json!(PVC_PROTECTION_FINALIZER));
+        }
+        if !pvc["status"].is_object() {
+            pvc["status"] = json!({});
+        }
+        pvc["status"]["phase"] = json!("Bound");
+        Ok(self.client.update_pvc(&namespace, &name, pvc).await?)
+    }
+
+    /// Provision volumes for every claim of a Pod scheduled to this manager's node.
     pub async fn bind_volumes_for_pod(
         &self,
         pod_namespace: &str,
         pod_name: &str,
     ) -> Result<Vec<Value>> {
-        if !self.config.enabled {
-            return Err(StorageError::Disabled);
-        }
-
+        self.ensure_enabled()?;
         let pod = self.client.get_pod(pod_namespace, pod_name).await?;
-
         let node_name = pod
-            .get("spec")
-            .and_then(|s| s.get("nodeName"))
+            .pointer("/spec/nodeName")
             .and_then(Value::as_str)
+            .map(str::trim)
             .ok_or_else(|| {
                 StorageError::VolumeBindingFailed(format!(
                     "pod '{pod_name}' has no node placement assigned (WaitForFirstConsumer waiting)"
                 ))
             })?;
-
-        if node_name.trim().is_empty() {
+        if node_name.is_empty() {
             return Err(StorageError::VolumeBindingFailed(format!(
                 "pod '{pod_name}' node placement is empty"
             )));
         }
-
+        self.ensure_owner(node_name, &format!("pod '{pod_name}'"))?;
         let mut bound_pvs = Vec::new();
-        let volumes = pod
-            .get("spec")
-            .and_then(|s| s.get("volumes"))
-            .and_then(Value::as_array);
-
-        if let Some(volumes) = volumes {
-            for vol in volumes {
-                let claim_name = vol
-                    .get("persistentVolumeClaim")
-                    .and_then(|pvc| pvc.get("claimName"))
-                    .and_then(Value::as_str);
-                if let Some(claim) = claim_name {
-                    let pv = self
-                        .provision_volume_for_pvc(pod_namespace, claim, node_name)
-                        .await?;
-                    bound_pvs.push(pv);
-                }
-            }
+        for claim in pod_claim_names(&pod) {
+            bound_pvs.push(
+                self.provision_volume_for_pvc(pod_namespace, claim, node_name)
+                    .await?,
+            );
         }
-
         Ok(bound_pvs)
     }
 
-    /// Release orphaned local-path PVs so the external provisioner can honor Delete.
-    /// Retain volumes stay Released with their data intact. API errors never imply absence.
-    pub async fn release_deleted_claims(&self) -> Result<()> {
-        if !self.config.enabled {
-            return Ok(());
+    /// Provision every unbound local-path claim whose selected node is this node.
+    ///
+    /// Failures are logged per claim and retried on the next pass.
+    pub async fn provision_selected_claims(&self) -> Result<Vec<String>> {
+        self.ensure_enabled()?;
+        let mut provisioned = Vec::new();
+        for namespace in list_namespace_names(&self.client).await? {
+            let pvcs = self.client.list_pvcs(&namespace).await?;
+            for pvc in pvcs["items"].as_array().into_iter().flatten() {
+                if bound_volume_name(pvc).is_some()
+                    || selected_node(pvc) != Some(self.node_name.as_str())
+                {
+                    continue;
+                }
+                let Some(name) = pvc["metadata"]["name"].as_str() else {
+                    continue;
+                };
+                match self
+                    .provision_volume_for_pvc(&namespace, name, &self.node_name)
+                    .await
+                {
+                    Ok(pv) => provisioned.push(
+                        pv["metadata"]["name"]
+                            .as_str()
+                            .unwrap_or_default()
+                            .to_string(),
+                    ),
+                    Err(error) => {
+                        debug!(%error, namespace, claim = name, "local-path provisioning pending");
+                    },
+                }
+            }
         }
-        let volumes = self.client.list_pvs().await?;
-        for pv in volumes["items"].as_array().into_iter().flatten() {
-            if pv["metadata"]["annotations"][STORAGE_PROVISIONED_BY_ANNOTATION]
-                != LOCAL_PATH_PROVISIONER_NAME
-                || pv["status"]["phase"] != "Bound"
-            {
-                continue;
-            }
-            let (Some(namespace), Some(claim), Some(name)) = (
-                pv["spec"]["claimRef"]["namespace"].as_str(),
-                pv["spec"]["claimRef"]["name"].as_str(),
-                pv["metadata"]["name"].as_str(),
-            ) else {
-                continue;
-            };
-            match self.client.get_pvc(namespace, claim).await {
-                Ok(_) => continue,
-                Err(ryd_apiserver::ApiserverError::NotFound { .. }) => {},
-                Err(error) => return Err(error.into()),
-            }
-            if self.is_pvc_in_use(namespace, claim).await? {
-                continue;
-            }
-            let mut released = pv.clone();
-            // Older native PVs omitted Kubernetes' Filesystem default. The upstream
-            // provisioner expects it when constructing its cleanup helper pod.
-            if released["spec"]["volumeMode"].is_null() {
-                released["spec"]["volumeMode"] = json!("Filesystem");
-            }
-            released["status"]["phase"] = json!("Released");
-            self.client.update_pv(name, released).await?;
-        }
-        Ok(())
+        Ok(provisioned)
     }
 
-    /// Reclaim a PVC and its associated PV according to the configured reclaim policy.
+    /// Release and reclaim this node's volumes whose claims are gone and unused.
     ///
-    /// - `Retain`: Deletes the PVC; marks PV as `Released`; host data is retained untouched.
-    /// - `Delete`: Deletes the volume directory on host; deletes the PV; protects all unrelated host data.
+    /// `Retain` volumes become `Released` with data intact. `Delete` volumes
+    /// have their directory removed from this node's storage root, then lose the
+    /// protection finalizer and are deleted. Volumes owned by other nodes are
+    /// never touched.
+    pub async fn reclaim_released_volumes(&self) -> Result<Vec<VolumeReclaimAction>> {
+        if !self.config.enabled {
+            return Ok(Vec::new());
+        }
+        let volumes = self.client.list_pvs().await?;
+        let mut actions = Vec::new();
+        for pv in volumes["items"].as_array().into_iter().flatten() {
+            if !is_local_path_volume(pv) || volume_owner(pv) != Some(self.node_name.as_str()) {
+                continue;
+            }
+            match self.reclaim_volume(pv.clone()).await {
+                Ok(Some(action)) => actions.push(action),
+                Ok(None) => {},
+                Err(error) => {
+                    warn!(%error, pv = pv["metadata"]["name"].as_str(), "local-path reclaim pending");
+                },
+            }
+        }
+        Ok(actions)
+    }
+
+    async fn reclaim_volume(&self, mut pv: Value) -> Result<Option<VolumeReclaimAction>> {
+        let phase = pv.pointer("/status/phase").and_then(Value::as_str);
+        if !matches!(phase, Some("Bound" | "Released")) {
+            return Ok(None);
+        }
+        let was_released = phase == Some("Released");
+        if !self.claim_released(&pv).await? {
+            return Ok(None);
+        }
+        let pv_name = pv["metadata"]["name"]
+            .as_str()
+            .unwrap_or_default()
+            .to_string();
+        let path = pv
+            .pointer("/spec/local/path")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string();
+        if !was_released {
+            pv["status"]["phase"] = json!("Released");
+            pv = self.client.update_pv(&pv_name, pv).await?;
+        }
+        let policy = pv
+            .pointer("/spec/persistentVolumeReclaimPolicy")
+            .and_then(Value::as_str)
+            .unwrap_or(&self.config.reclaim_policy);
+        if policy != "Delete" {
+            if was_released {
+                return Ok(None);
+            }
+            info!("retained volume {pv_name} on host at {path} with phase Released");
+            return Ok(Some(VolumeReclaimAction::Retained { pv_name, path }));
+        }
+        if !path.is_empty() {
+            safe_teardown_volume_dir(&self.effective_base_path(), Path::new(&path))?;
+        }
+        if let Some(finalizers) = pv["metadata"]["finalizers"].as_array_mut()
+            && finalizers
+                .iter()
+                .any(|f| f.as_str() == Some(PV_PROTECTION_FINALIZER))
+        {
+            finalizers.retain(|f| f.as_str() != Some(PV_PROTECTION_FINALIZER));
+            self.client.update_pv(&pv_name, pv).await?;
+        }
+        match self.client.delete_pv(&pv_name).await {
+            Ok(()) | Err(ryd_apiserver::ApiserverError::NotFound { .. }) => {},
+            Err(err) => return Err(err.into()),
+        }
+        info!("deleted volume {pv_name} and its directory {path}");
+        Ok(Some(VolumeReclaimAction::Deleted { pv_name, path }))
+    }
+
+    /// Whether the claim a volume was provisioned for is gone and no Pod still
+    /// references its name. A claim recreated under the same name has a new
+    /// UID and counts as gone.
+    async fn claim_released(&self, pv: &Value) -> Result<bool> {
+        let claim_ref = &pv["spec"]["claimRef"];
+        let (Some(namespace), Some(name)) =
+            (claim_ref["namespace"].as_str(), claim_ref["name"].as_str())
+        else {
+            return Ok(false);
+        };
+        match self.client.get_pvc(namespace, name).await {
+            Ok(pvc) => {
+                let same_claim = claim_ref["uid"]
+                    .as_str()
+                    .is_none_or(|uid| pvc["metadata"]["uid"].as_str() == Some(uid));
+                if same_claim {
+                    return Ok(false);
+                }
+            },
+            Err(ryd_apiserver::ApiserverError::NotFound { .. }) => {},
+            Err(err) => return Err(err.into()),
+        }
+        Ok(!self.is_pvc_in_use(namespace, name).await?)
+    }
+
+    /// Delete an unused claim and reclaim its volume on this node.
+    ///
+    /// - `Retain`: the PVC is deleted and the PV becomes `Released`; host data stays.
+    /// - `Delete`: the volume directory and the PV are removed as well.
     pub async fn reclaim_pvc(
         &self,
         pvc_namespace: &str,
         pvc_name: &str,
     ) -> Result<VolumeReclaimAction> {
-        if !self.config.enabled {
-            return Err(StorageError::Disabled);
-        }
-
+        self.ensure_enabled()?;
         let mut pvc = self.client.get_pvc(pvc_namespace, pvc_name).await?;
-
-        // Protect against reclaim/deletion while actively in use by a Pod
         if self.is_pvc_in_use(pvc_namespace, pvc_name).await? {
             return Err(StorageError::VolumeBindingFailed(format!(
                 "PVC '{pvc_name}' in namespace '{pvc_namespace}' is currently in use by an active pod (pvc-protection prevents deletion)"
             )));
         }
-
-        let vol_name = pvc
-            .get("spec")
-            .and_then(|s| s.get("volumeName"))
-            .and_then(Value::as_str)
+        let vol_name = bound_volume_name(&pvc)
             .ok_or_else(|| {
                 StorageError::VolumeNotFound(format!(
                     "PVC '{pvc_name}' does not have a bound volumeName"
                 ))
             })?
             .to_string();
+        let pv = self.client.get_pv(&vol_name).await?;
+        self.ensure_owner(
+            volume_owner(&pv).unwrap_or_default(),
+            &format!("PV '{vol_name}'"),
+        )?;
 
-        let mut pv = self.client.get_pv(&vol_name).await?;
-
-        let vol_path_str = pv
-            .get("spec")
-            .and_then(|s| s.get("local"))
-            .and_then(|l| l.get("path"))
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_string();
-
-        let reclaim_policy = pv
-            .get("spec")
-            .and_then(|s| s.get("persistentVolumeReclaimPolicy"))
-            .and_then(Value::as_str)
-            .unwrap_or(&self.config.reclaim_policy);
-
-        let base_dir = self.effective_base_path();
-
-        let action = if reclaim_policy == "Delete" {
-            if !vol_path_str.is_empty() {
-                let vol_path = PathBuf::from(&vol_path_str);
-                safe_teardown_volume_dir(&base_dir, &vol_path)?;
-            }
-            // Remove pv-protection finalizer if present before deletion
-            if let Some(finalizers) = pv
-                .pointer_mut("/metadata/finalizers")
-                .and_then(Value::as_array_mut)
-            {
-                finalizers.retain(|f| f.as_str() != Some(PV_PROTECTION_FINALIZER));
-                let _ = self.client.update_pv(&vol_name, pv).await;
-            }
-            self.client.delete_pv(&vol_name).await?;
-            VolumeReclaimAction::Deleted {
-                pv_name: vol_name,
-                path: vol_path_str,
-            }
-        } else {
-            // Retain behavior
-            if let Some(status) = pv.get_mut("status").and_then(Value::as_object_mut) {
-                status.insert("phase".to_string(), json!("Released"));
-            } else if let Some(pv_obj) = pv.as_object_mut() {
-                pv_obj.insert("status".to_string(), json!({ "phase": "Released" }));
-            }
-            self.client.update_pv(&vol_name, pv).await?;
-            info!(
-                "retained volume {} on host at {} with phase Released",
-                vol_name, vol_path_str
-            );
-            VolumeReclaimAction::Retained {
-                pv_name: vol_name,
-                path: vol_path_str,
-            }
-        };
-
-        // Remove pvc-protection finalizer from PVC before final deletion
-        if let Some(finalizers) = pvc
-            .pointer_mut("/metadata/finalizers")
-            .and_then(Value::as_array_mut)
-        {
+        if let Some(finalizers) = pvc["metadata"]["finalizers"].as_array_mut() {
             finalizers.retain(|f| f.as_str() != Some(PVC_PROTECTION_FINALIZER));
-            let _ = self.client.update_pvc(pvc_namespace, pvc_name, pvc).await;
+            pvc = self.client.update_pvc(pvc_namespace, pvc_name, pvc).await?;
         }
-
-        // Delete the PVC only after the PV reclaim step succeeds
+        drop(pvc);
         self.client.delete_pvc(pvc_namespace, pvc_name).await?;
 
-        Ok(action)
+        let pv = self.client.get_pv(&vol_name).await?;
+        self.reclaim_volume(pv).await?.ok_or_else(|| {
+            StorageError::ReclaimFailed(format!(
+                "volume '{vol_name}' was not released after deleting its claim"
+            ))
+        })
     }
-
     /// Check whether a PVC is actively referenced by any non-completed Pod in the namespace.
     pub async fn is_pvc_in_use(&self, pvc_namespace: &str, pvc_name: &str) -> Result<bool> {
         let pod_list = self.client.list_pods(pvc_namespace).await?;

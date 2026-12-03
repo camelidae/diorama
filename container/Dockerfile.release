@@ -11,8 +11,7 @@ RUN apt-get update \
 COPY --chmod=755 bin/ /usr/local/bin/
 COPY --chmod=755 cni/bin/ /usr/libexec/cni/
 # These archives must survive a fresh data volume; the entrypoint copies them in.
-COPY images/coredns.tar.gz images/pause.tar.gz images/local-path-provisioner.tar.gz \
-     images/busybox.tar.gz \
+COPY images/coredns.tar.gz images/pause.tar.gz \
      /usr/local/share/ryd/images/
 COPY --chmod=755 entrypoint.sh /usr/local/bin/ryd-entrypoint
 

@@ -8,34 +8,7 @@ use std::fs;
 use tempfile::TempDir;
 
 #[test]
-fn local_path_uses_public_image_unless_a_nonempty_archive_is_available() {
-    let temp = TempDir::new().unwrap();
-    let config = ImageImportConfig::new(temp.path());
-    let selected = || {
-        config
-            .enabled_targets()
-            .into_iter()
-            .find(|target| target.id == AssetId::ImageLocalPath)
-            .unwrap()
-            .reference
-    };
-    let public = "docker.io/rancher/local-path-provisioner:v0.0.36";
-    assert_eq!(selected(), public);
-    let archive = temp.path().join("local-path-provisioner.tar.gz");
-    fs::write(&archive, b"").unwrap();
-    assert_eq!(selected(), public);
-    fs::write(&archive, b"bundled archive").unwrap();
-    assert_eq!(
-        selected(),
-        "ghcr.io/heimsbru/ryd-local-path-provisioner:v0.0.36-1"
-    );
-    fs::remove_file(&archive).unwrap();
-    fs::create_dir(&archive).unwrap();
-    assert_eq!(selected(), public);
-}
-
-#[test]
-fn default_config_enables_core_and_storage_images() {
+fn default_config_enables_only_core_images() {
     let temp = TempDir::new().unwrap();
     let config = Config::default();
     let img_config = ImageImportConfig::from_config(&config, temp.path());
@@ -45,8 +18,7 @@ fn default_config_enables_core_and_storage_images() {
 
     assert!(enabled_ids.contains(&AssetId::ImageCoredns));
     assert!(enabled_ids.contains(&AssetId::ImagePause));
-    assert!(enabled_ids.contains(&AssetId::ImageLocalPath));
-    assert!(enabled_ids.contains(&AssetId::ImageLocalPathHelper));
+    assert_eq!(enabled_ids.len(), 2);
 
     // Optional addons are disabled by default
     assert!(!enabled_ids.contains(&AssetId::ImagePortainerAgent));
@@ -60,21 +32,13 @@ fn default_config_enables_core_and_storage_images() {
 }
 
 #[test]
-fn disabled_storage_excludes_local_path_images() {
+fn storage_toggle_does_not_change_image_targets() {
     let temp = TempDir::new().unwrap();
     let mut config = Config::default();
+    let enabled = ImageImportConfig::from_config(&config, temp.path());
     config.storage.local_path.enabled = false;
-
-    let img_config = ImageImportConfig::from_config(&config, temp.path());
-    let enabled = img_config.enabled_targets();
-    let enabled_ids: Vec<AssetId> = enabled.iter().map(|t| t.id).collect();
-
-    assert!(!enabled_ids.contains(&AssetId::ImageLocalPath));
-    assert!(!enabled_ids.contains(&AssetId::ImageLocalPathHelper));
-
-    let disabled = img_config.disabled_targets();
-    assert!(disabled.contains(&AssetId::ImageLocalPath));
-    assert!(disabled.contains(&AssetId::ImageLocalPathHelper));
+    let disabled = ImageImportConfig::from_config(&config, temp.path());
+    assert_eq!(enabled, disabled);
 }
 
 #[test]
@@ -173,7 +137,6 @@ fn embedded_archive_detection_distinguishes_local_file_from_missing() {
     // Create non-empty tarball for coredns and pause
     fs::write(images_dir.join("coredns.tar.gz"), b"mock-coredns-tar-bytes").unwrap();
     fs::write(images_dir.join("pause.tar.gz"), b"mock-pause-tar-bytes").unwrap();
-    // Leave local-path-provisioner and busybox missing
 
     let mut config = Config::default();
     config.storage.local_path.enabled = true;
@@ -188,18 +151,12 @@ fn embedded_archive_detection_distinguishes_local_file_from_missing() {
         .iter()
         .find(|t| t.id == AssetId::ImagePause)
         .unwrap();
-    let local_path = targets
-        .iter()
-        .find(|t| t.id == AssetId::ImageLocalPath)
-        .unwrap();
 
     let coredns_path = images_dir.join(&coredns.filename);
     let pause_path = images_dir.join(&pause.filename);
-    let local_path_path = images_dir.join(&local_path.filename);
 
     assert!(coredns_path.is_file());
     assert!(pause_path.is_file());
-    assert!(!local_path_path.exists());
 }
 
 #[tokio::test]
@@ -211,7 +168,6 @@ async fn enabled_integrations_missing_offline_images_fail_before_a_registry_requ
             fs::write(root.path().join(file), b"already imported").unwrap();
         }
         let mut config = ImageImportConfig::new(root.path());
-        config.local_storage_enabled = false;
         config.d2k_enabled = addon == "d2k";
         config.portainer_edge_enabled = addon != "d2k";
         if addon == "custom-portainer" {
