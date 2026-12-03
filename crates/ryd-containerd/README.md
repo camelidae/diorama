@@ -13,7 +13,7 @@ Managed containerd runtime configuration, shim resolution, image handling, and l
 - **Supervised Lifecycle & Process Ownership**: Integrates with `ryd-supervisor` via `OwnedProcessAdapter` and `ContainerdService` for graceful signal management and clean termination.
 - **CRI Readiness Probing**: Unix domain socket gRPC readiness probing via Kubernetes CRI `RuntimeService::Version` (with optional containerd `VersionClient` probe) with configurable retry intervals and bounded timeouts.
 - **Namespace Management**: Ensures the required `k8s.io` namespace exists in containerd on startup.
-- **Image Import & Registry Pull**: Automatically imports enabled embedded image archives (CoreDNS, Pause, LocalPath, Portainer Agent, D2K) while strictly omitting disabled components and providing CRI registry pull fallback.
+- **Image Import & Registry Pull**: Automatically imports enabled embedded image archives (CoreDNS, Pause, Portainer Agent, D2K) while strictly omitting disabled components and providing CRI registry pull fallback.
 - **Restart Cleanup Boundaries**: Cleans disposable runtime state (`root/` with stale `meta.db`, `state/` with dead sockets/FIFOs, and stale system socket links) on restart to prevent pod synchronization failures while preserving source image archives, binaries, and registry configurations.
 - **Multi-Environment Fixtures**: Verified against ordinary Linux hosts, Alpine/OpenRC hosts, nested-container environments, and overlay root filesystems.
 

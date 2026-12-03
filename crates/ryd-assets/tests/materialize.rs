@@ -69,8 +69,6 @@ fn create_synthetic_payload(
     let content = match id {
         AssetId::ImageCoredns
         | AssetId::ImagePause
-        | AssetId::ImageLocalPath
-        | AssetId::ImageLocalPathHelper
         | AssetId::ImagePortainerAgent
         | AssetId::ImageD2k
         | AssetId::ImageRyd => {
@@ -116,8 +114,6 @@ fn build_synthetic_manifest_and_archive(
                 "cni-loopback" => AssetId::CniLoopback,
                 "image-coredns" => AssetId::ImageCoredns,
                 "image-pause" => AssetId::ImagePause,
-                "image-local-path" => AssetId::ImageLocalPath,
-                "image-local-path-helper" => AssetId::ImageLocalPathHelper,
                 "image-portainer-agent" => AssetId::ImagePortainerAgent,
                 "image-d2k" => AssetId::ImageD2k,
                 "image-ryd" => AssetId::ImageRyd,

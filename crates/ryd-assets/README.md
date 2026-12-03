@@ -21,13 +21,13 @@ the component list.
 storage, the default Portainer agent and D2K. `SupportedTarget` is not an enabled
 feature or proof of a pinned payload; E27 must combine it with the declared role
 delivery and the selected runtime configuration. The offline contract bundles every
-supported optional image (including the local-path helper) while marking only
+supported optional image while marking only
 target-restricted Portainer/D2K roles unavailable. CoreDNS and pause remain bundled
 in both variants.
 
-The current catalog contains eight runtime executables and seven images, including
+The current catalog contains eight runtime executables and five images, including
 the ryd node image (`image-ryd`). The node image contains Ryd's
-Kubernetes components and datastore. Offline manifests declare all 15 roles, with unsupported
+Kubernetes components and datastore. Offline manifests declare all 13 roles, with unsupported
 optional images marked unavailable. Online manifests bundle the eight executables,
 CoreDNS and pause; the other images require a registry.
 
@@ -187,16 +187,13 @@ into configured writable host roots.
 `AssetSelector` resolves delivery modes (`Bundled`, `RegistryPull`, `HostSupplied`, `Disabled`,
 or `UnsupportedTarget`) for each asset across:
 - **Online vs Offline Variants**: Offline variants bundle all supported optional container images
-  (local-path provisioner, local-path helper, default Portainer agent, D2K). Online variants select
+  (default Portainer agent, D2K). Online variants select
   `RegistryPull` for optional images to maintain minimal distribution bundle footprint.
 - **External Dependency Builds**: Under `Scope::LegacyExternalDeps`, all 13 supervised executable
   roles are resolved as `HostSupplied` with zero bundled binary payloads, matching the pinned Go
   build tag's absence of embedded executables.
-- **Local Storage Toggle**: Disabling local storage (`with_local_storage(false)`) skips extraction
-  and deployment of both the local-path provisioner and its helper image.
+- **Native Local Storage**: Storage runs in-process and has no image assets.
   Selection applies to archive, directory, provider and single-asset materialization.
-  The single-asset API returns `MaterializationError::NotSelected` for a nonbundled
-  selection before reading payload bytes or creating the destination/staging directory.
 - **Portainer Custom Images & Egress Validation**: Custom Portainer agent image overrides remain
   explicit registry pulls (runtime import delegated to E09). When network egress is denied
   (`with_egress_denied(true)`), any active asset requiring a registry pull is rejected with
@@ -207,7 +204,7 @@ or `UnsupportedTarget`) for each asset across:
 ## Release metadata validation (E27.02/#115)
 
 `ReleasePackager` checks descriptor consistency for 16 node archive cells, four
-management targets and the node plus six dependency image indices. It validates
+management targets and the node plus four dependency image indices. It validates
 release identity, naming, inventory policy, image references, digest syntax and
 platform partitions. It does not compare those digests to release artifact bytes
 or authenticate the manifest.
@@ -224,7 +221,7 @@ for every required matrix cell are still needed.
 The publish workflow consumes a prepared `release-candidate` artifact from a successful default-branch
 CI push at the checked-out revision. Its `dist/` must contain the complete validated
 `release-manifest.json`, all 16 canonical node archives and four management binaries. The prepared
-manifest must declare the exact per-cell bundled asset sets and the node plus six dependency OCI
+manifest must declare the exact per-cell bundled asset sets and the node plus four dependency OCI
 indices; the tooling does not invent these descriptors from filenames. The accompanying
 `inventories/<archive-filename>.manifest.json` files drive dependency materialization checks before
 publication metadata is written. The CLI also checks actual artifact digests/sizes and rejects

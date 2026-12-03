@@ -102,7 +102,6 @@ pub struct AssetSelector {
     target: NodeTarget,
     variant: Variant,
     scope: Scope,
-    local_storage_enabled: bool,
     portainer_agent_enabled: bool,
     custom_portainer_image: Option<String>,
     d2k_enabled: bool,
@@ -116,19 +115,11 @@ impl AssetSelector {
             target,
             variant,
             scope,
-            local_storage_enabled: true,
             portainer_agent_enabled: false,
             custom_portainer_image: None,
             d2k_enabled: false,
             egress_denied: false,
         }
-    }
-
-    /// Enable or disable local path storage (provisioner & helper images).
-    #[must_use]
-    pub fn with_local_storage(mut self, enabled: bool) -> Self {
-        self.local_storage_enabled = enabled;
-        self
     }
 
     /// Enable or disable the Portainer agent, optionally specifying a custom image reference.
@@ -163,10 +154,6 @@ impl AssetSelector {
 
     pub fn scope(&self) -> Scope {
         self.scope
-    }
-
-    pub fn local_storage_enabled(&self) -> bool {
-        self.local_storage_enabled
     }
 
     pub fn portainer_agent_enabled(&self) -> bool {
@@ -216,16 +203,6 @@ impl AssetSelector {
             },
 
             // Optional images depend on feature enablement
-            AssetId::ImageLocalPath | AssetId::ImageLocalPathHelper => {
-                if self.local_storage_enabled {
-                    SelectedDelivery::RegistryPull {
-                        reference: default_ref.to_string(),
-                        custom: false,
-                    }
-                } else {
-                    SelectedDelivery::Disabled
-                }
-            },
             AssetId::ImagePortainerAgent => {
                 if self.portainer_agent_enabled {
                     if feature_support(self.target.architecture, OptionalFeature::PortainerAgent)
@@ -285,21 +262,6 @@ impl AssetSelector {
             | AssetId::FuseOverlayfsSnapshotter
             | AssetId::ImageCoredns
             | AssetId::ImagePause => SelectedDelivery::Bundled,
-
-            // Local path provisioner & helper images
-            AssetId::ImageLocalPath | AssetId::ImageLocalPathHelper => {
-                if self.local_storage_enabled {
-                    match self.variant {
-                        Variant::Offline => SelectedDelivery::Bundled,
-                        Variant::Online => SelectedDelivery::RegistryPull {
-                            reference: default_ref.to_string(),
-                            custom: false,
-                        },
-                    }
-                } else {
-                    SelectedDelivery::Disabled
-                }
-            },
 
             // Portainer agent
             AssetId::ImagePortainerAgent => {

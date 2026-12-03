@@ -119,7 +119,7 @@ fn both_release_bundles_have_a_complete_verified_installer_layout() {
             Limits::default(),
         )
         .unwrap();
-        assert_eq!(inventory.bundled_assets().len(), 12);
+        assert_eq!(inventory.bundled_assets().len(), 10);
         for (id, path, encoding, _) in inventory.bundled_assets() {
             assert_eq!(path, AssetLayout::default_relative_path(id));
             let kind = catalog().iter().find(|entry| entry.id == id).unwrap().kind;
@@ -376,16 +376,14 @@ fn pinned_inputs_cover_every_runtime_and_workload_role_on_both_release_targets()
         assert_eq!(actual, expected);
         assert_eq!(sources.images.len(), expected.len());
         for image in &sources.images {
-            if image.id != AssetId::ImageLocalPath {
-                assert_eq!(
-                    image.reference,
-                    catalog()
-                        .iter()
-                        .find(|entry| entry.id == image.id)
-                        .unwrap()
-                        .reference
-                );
-            }
+            assert_eq!(
+                image.reference,
+                catalog()
+                    .iter()
+                    .find(|entry| entry.id == image.id)
+                    .unwrap()
+                    .reference
+            );
             assert!(image.digests[arch].starts_with("sha256:"));
             assert_eq!(image.digests[arch].len(), 71);
         }

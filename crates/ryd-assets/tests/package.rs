@@ -53,8 +53,6 @@ fn create_synthetic_payload(id: AssetId, encoding: Encoding) -> (Vec<u8>, Vec<u8
     let content = match id {
         AssetId::ImageCoredns
         | AssetId::ImagePause
-        | AssetId::ImageLocalPath
-        | AssetId::ImageLocalPathHelper
         | AssetId::ImagePortainerAgent
         | AssetId::ImageD2k
         | AssetId::ImageRyd => {
@@ -112,8 +110,6 @@ fn resolve_asset_delivery(variant: NodeVariant, id: AssetId) -> (bool, bool, Enc
         | AssetId::CniLoopback => Encoding::Zstd,
         AssetId::ImageCoredns
         | AssetId::ImagePause
-        | AssetId::ImageLocalPath
-        | AssetId::ImageLocalPathHelper
         | AssetId::ImagePortainerAgent
         | AssetId::ImageD2k
         | AssetId::ImageRyd => Encoding::Gzip,
@@ -135,8 +131,6 @@ fn parse_catalog_asset_id(id_str: &str) -> AssetId {
         "cni-loopback" => AssetId::CniLoopback,
         "image-coredns" => AssetId::ImageCoredns,
         "image-pause" => AssetId::ImagePause,
-        "image-local-path" => AssetId::ImageLocalPath,
-        "image-local-path-helper" => AssetId::ImageLocalPathHelper,
         "image-portainer-agent" => AssetId::ImagePortainerAgent,
         "image-d2k" => AssetId::ImageD2k,
         "image-ryd" => AssetId::ImageRyd,
@@ -369,14 +363,6 @@ fn build_synthetic_oci_images() -> Vec<OciImageIndexArtifact> {
     for (id, reference) in [
         ("image-ryd", "ghcr.io/heimsbru/ryd:0.1.0"),
         ("image-pause", "docker.io/portainer/pause:latest"),
-        (
-            "image-local-path",
-            "ghcr.io/heimsbru/ryd-local-path-provisioner:v0.0.36-1",
-        ),
-        (
-            "image-local-path-helper",
-            "docker.io/library/busybox:latest",
-        ),
     ] {
         let mut image = images[0].clone();
         image.asset_id = id.into();

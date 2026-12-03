@@ -10,6 +10,7 @@ arch=${4:?bundle architecture}
 ctl=${5:?native rydctl}
 kubectl=${6:?Linux kubectl executable}
 mode=${7:-container}
+fixture=${8:?preloaded BusyBox test workload archive}
 host="$bundles/ryd-$version-linux-$arch-host-offline.tar.gz"
 name="ryd-offline-test-$$"
 volume="$name-data"
@@ -51,7 +52,12 @@ if [ "$mode" = host ]; then "$engine" cp "$host" "$name:/$(basename "$host")"; f
 "$engine" start "$name" >/dev/null
 copy_into_node "$kubectl" /tmp/kubectl 0755
 until_ok k get nodes
-k -n local-path-storage wait --for=condition=available deployment/local-path-provisioner --timeout=180s
+until_ok k get storageclass local-path
+test -z "$(k get pods -A -l app=local-path-provisioner -o name)"
+# Test workloads are supplied separately; storage itself imports no images.
+copy_into_node "$fixture" /tmp/workload.tar.gz
+"$engine" exec "$name" ctr --address /var/lib/ryd/containerd/state/containerd.sock \
+  --namespace k8s.io images import --all-platforms /tmp/workload.tar.gz
 
 # Host extraction and direct socket loading use the Linux CLI carried by the core image.
 host="$bundles/ryd-$version-linux-$arch-host-offline.tar.gz"

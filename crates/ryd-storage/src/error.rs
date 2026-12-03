@@ -24,8 +24,8 @@ pub enum StorageError {
     #[error("API server error: {0}")]
     Apiserver(#[from] ryd_apiserver::ApiserverError),
 
-    /// Local-path provisioner readiness timed out.
-    #[error("local-path provisioner readiness timed out after {elapsed:?} ({attempts} attempts)")]
+    /// Local-path storage readiness timed out.
+    #[error("local-path storage readiness timed out after {elapsed:?} ({attempts} attempts)")]
     ReadinessTimeout { elapsed: Duration, attempts: u32 },
 
     /// Local-path provisioner readiness check failed.
@@ -56,6 +56,10 @@ pub enum StorageError {
     #[error("path security violation: {0}")]
     PathSecurityViolation(String),
 
+    /// The claim or volume belongs to a different node than the acting agent.
+    #[error("volume belongs to another node: {0}")]
+    NotVolumeOwner(String),
+
     /// Persistent volume reclaim or teardown failed.
     #[error("volume reclaim failed: {0}")]
     ReclaimFailed(String),
@@ -81,6 +85,7 @@ impl StorageError {
             Self::VolumeBindingFailed(_) => "storage-volume-binding-failed",
             Self::VolumeNotFound(_) => "storage-volume-not-found",
             Self::PathSecurityViolation(_) => "storage-path-security-violation",
+            Self::NotVolumeOwner(_) => "storage-not-volume-owner",
             Self::ReclaimFailed(_) => "storage-reclaim-failed",
             Self::Io(_) => "storage-io-error",
         }

@@ -109,15 +109,11 @@ external name through CoreDNS forwarding. The extended native smoke passed
 networking, exec, logs, resources, stats, DNS, removal, and RuntimeDefault
 profile enforcement. Shutdown exited 0 and removed the socket.
 
-Storage validation now passes on a fresh native node. Online installs use the
-public `docker.io/rancher/local-path-provisioner:v0.0.36`; the smaller GHCR-tagged
-image remains available through managed containerd's offline archive. Helper
-pods use `docker.io/library/busybox:latest` so no host short-name aliases are
-needed. Testing also found an upstream threaded-init state race: a transient
-zombie thread was mistaken for process exit. The upstream fix tracks the actual
-child wait result, with a native regression that fails on the old implementation.
+Local-path storage now runs inside ryd with no provisioner or helper images.
+The historical native result used the external provisioner; it does not qualify
+this in-process implementation. A fresh live-node run is required.
 
-The repeatable storage test verifies provisioner readiness, PVC binding, a write,
+The repeatable storage test verifies StorageClass presence without provisioner Pods, PVC binding, a write,
 data surviving pod replacement, and Delete reclaim removing the PV and directory.
 It uses its own StorageClass and leaves the default Retain policy intact:
 

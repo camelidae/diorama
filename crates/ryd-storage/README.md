@@ -1,38 +1,55 @@
 # ryd-storage
 
-Local-path persistent storage provisioner resources and configuration for ryd clusters.
+Native, in-process local-path persistent storage on every ryd node. No provisioner
+Deployment, helper Pod, storage image, ConfigMap, ServiceAccount or RBAC resources
+are installed. The StorageClass keeps the identifier `rancher.io/local-path`.
 
-## Overview
+## Roles and defaults
 
-`ryd-storage` provides host-backed persistent storage for ryd by generating and managing the `rancher.io/local-path` provisioner components in the dedicated `local-path-storage` namespace.
+Controller nodes run API-only claim placement plus their own node agent. Workers
+run only their node agent, using the remote admin API client. The supervisor
+component ID remains `local-path-provisioner`; it is not a workload.
 
-It generates and manages:
-- **Namespace**: `local-path-storage`
-- **ServiceAccount**: `local-path-provisioner-service-account`
-- **Role**: `local-path-provisioner-role` in `local-path-storage` granting pod management permissions
-- **ClusterRole**: `local-path-provisioner-role` granting node, PVC, PV, event, and StorageClass permissions
-- **RoleBinding**: `local-path-provisioner-bind` binding the provisioner ServiceAccount to the namespaced Role
-- **ClusterRoleBinding**: `local-path-provisioner-bind` binding the provisioner ServiceAccount to the ClusterRole
-- **ConfigMap**: `local-path-config` containing `config.json` (`nodePathMap` or `sharedFileSystemPath`), helper pod scripts (`setup` and `teardown`), and `helperPod.yaml` template
-- **Deployment**: `local-path-provisioner` running `docker.io/rancher/local-path-provisioner:v0.0.36` with 128Mi memory limit and 50m / 32Mi requests to avoid historical OOM errors
-- **StorageClass**: `local-path` with provisioner `rancher.io/local-path`, `volumeBindingMode: WaitForFirstConsumer`, `reclaimPolicy: Retain`, and default StorageClass annotation (`storageclass.kubernetes.io/is-default-class: "true"`)
+Storage is enabled by default. The default `local-path` StorageClass uses
+`WaitForFirstConsumer`, `Retain`, and the default-class annotation. Disabling storage
+creates no resources or directories and starts no reconciliation loop.
 
-## Configuration and Defaults
+The placement controller records `volume.kubernetes.io/selected-node` from a
+scheduled, non-terminal consuming Pod's `spec.nodeName`. No consumer or no node
+means wait; there is no first-listed-node fallback. `Immediate` assigns claims to
+the placing controller's own node.
 
-Storage configuration honors upstream ryd contract decisions (including D04):
-- **Enabled by Default**: In accordance with D04, storage is enabled by default (`storage.local_path.enabled = true`). Explicitly disabling it prevents resource generation and deployment.
-- **Normal vs. Shared Filesystem Modes**:
-  - In normal host mode, `config.json` specifies `nodePathMap` pointing to `<basePath>/local-path-storage` (e.g. `/var/lib/ryd/local-path-storage`).
-  - When `sharedPath` is configured, `config.json` specifies `sharedFileSystemPath` and omits `nodePathMap`, enabling shared storage across nodes or containers.
-- **Resource Limits & Parity**:
-  - Memory limit is set to `128Mi` with requests of `32Mi` memory and `50m` CPU. This eliminates historical edge memory override OOM bugs.
-  - Online image reference defaults to `docker.io/rancher/local-path-provisioner:v0.0.36`.
-    Managed containerd selects the smaller `ghcr.io/heimsbru/ryd-local-path-provisioner:v0.0.36-1`
-    when its nonempty bundled archive is present. That reference is an offline artifact identity,
-    not a public registry fallback. External runtimes and managed oci-cri use the public image.
+Agents provision only claims selected for their node and reclaim only their own
+PVs. PV node affinity pins data to that node, even when `shared_path` overrides
+the storage root. This is local storage, not replicated or movable storage.
 
-## Architecture & Documentation
+The normal root is `<path>/local-path-storage`; `shared_path` overrides it.
+On macOS this host path is expected to be inside the existing VM `host_shares`
+mount. Real VM qualification must confirm identical guest paths, Pod writes on
+the host, and Delete cleanup; simulated API tests do not qualify that boundary.
 
-- [docs/localpath-generation.md](docs/localpath-generation.md): Manifest generation, RBAC rules, helper pods, and Go parity.
-- [docs/localpath-reconciliation.md](docs/localpath-reconciliation.md): Lifecycle service, idempotent reconciliation, optional provisioner deployment, and supervisor degradation policies.
-- [docs/localpath-volume-lifecycle.md](docs/localpath-volume-lifecycle.md): First-consumer binding (`WaitForFirstConsumer`), replacement pods, Retain/Delete reclaim, and host data protection.
+## Lifecycle
+
+The agent creates a mode-0777 directory named
+`<namespace>_<claim>_pvc-<uid>`, creates PV `pvc-<uid>`, then binds the claim.
+Resource-version guarded updates and deterministic names allow restart/retry
+convergence. A mismatched claim UID is never reused.
+
+After the claim is absent (or replaced by another UID) and no non-terminal Pod
+references its name, the owning agent marks the PV `Released`. `Retain` keeps
+data and PV. `Delete` safely removes the directory under that agent's root,
+removes the PV protection finalizer, then deletes the PV.
+
+Readiness checks a writable local root and, on controllers, the applied
+StorageClass. It does not wait for Pods. Startup errors degrade storage without
+stopping the core API. The agent loop retries provisioning/reclaim errors.
+
+## Documentation and verification
+
+- [Resource generation](docs/localpath-generation.md)
+- [Reconciliation and supervision](docs/localpath-reconciliation.md)
+- [Volume lifecycle](docs/localpath-volume-lifecycle.md)
+
+`cargo test --locked -p ryd-storage --test suite` covers two simulated nodes with
+separate roots, restart recovery, claim UID reuse, owner-only Delete, Retain,
+image-free readiness, and absence of external provisioner resources.

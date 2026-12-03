@@ -109,26 +109,6 @@
       }
     },
     {
-      "id": "image-local-path",
-      "delivery": {
-        "kind": "bundled",
-        "path": "fixtures/image-local-path",
-        "encoding": "gzip",
-        "encoded_bytes": 84212031,
-        "sha256": "36f9db385a63293a58c1c8308da6341e59072c78cb3c255766243f002b464373"
-      }
-    },
-    {
-      "id": "image-local-path-helper",
-      "delivery": {
-        "kind": "bundled",
-        "path": "fixtures/image-local-path-helper",
-        "encoding": "gzip",
-        "encoded_bytes": 1912967,
-        "sha256": "10d8c9d113fdc1c5fa1cbb2a941dd33f31e0da986e9852c6d5e6024fad052278"
-      }
-    },
-    {
       "id": "image-portainer-agent",
       "delivery": {
         "kind": "bundled",

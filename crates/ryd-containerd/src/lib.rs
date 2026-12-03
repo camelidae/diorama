@@ -34,9 +34,8 @@ pub use health::{
     check_containerd_version, check_cri_version, probe_containerd_readiness,
 };
 pub use image::{
-    DEFAULT_BUSYBOX_IMAGE, DEFAULT_COREDNS_IMAGE, DEFAULT_D2K_IMAGE, DEFAULT_LOCAL_PATH_IMAGE,
-    DEFAULT_PAUSE_IMAGE, DEFAULT_PORTAINER_AGENT_IMAGE, ImageError, ImageImportConfig,
-    ImageImportSummary, ImageTarget, import_or_pull_images,
+    DEFAULT_COREDNS_IMAGE, DEFAULT_D2K_IMAGE, DEFAULT_PAUSE_IMAGE, DEFAULT_PORTAINER_AGENT_IMAGE,
+    ImageError, ImageImportConfig, ImageImportSummary, ImageTarget, import_or_pull_images,
 };
 pub use namespace::{DEFAULT_K8S_NAMESPACE, NamespaceError, ensure_k8s_namespace, with_namespace};
 pub use registry::{

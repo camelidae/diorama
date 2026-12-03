@@ -81,7 +81,7 @@ async fn test_first_consumer_binding_with_placement_integration() {
     let pvc = client.create_pvc(ns, pvc_req).await.unwrap();
     assert_eq!(pvc["status"]["phase"], "Pending");
 
-    let volume_mgr = LocalPathVolumeManager::new(config, client.clone());
+    let volume_mgr = LocalPathVolumeManager::new(config, client.clone(), "ryd-worker-01");
 
     // 4. Create Pod referencing PVC but without node placement (simulating unscheduled pod)
     let pod_unplaced = json!({
@@ -205,7 +205,7 @@ async fn test_data_survives_writing_pod_deletion_and_replacement() {
     });
     client.create_pod(ns, pod1).await.unwrap();
 
-    let volume_mgr = LocalPathVolumeManager::new(config.clone(), client.clone());
+    let volume_mgr = LocalPathVolumeManager::new(config.clone(), client.clone(), "test-node-alpha");
     let pvs = volume_mgr
         .bind_volumes_for_pod(ns, "pod-writer-1")
         .await
@@ -287,7 +287,7 @@ async fn test_separate_deletion_reclaim_retain_behavior() {
     });
     client.create_pvc(ns, pvc).await.unwrap();
 
-    let volume_mgr = LocalPathVolumeManager::new(config, client.clone());
+    let volume_mgr = LocalPathVolumeManager::new(config, client.clone(), "node-retain");
     let pv = volume_mgr
         .provision_volume_for_pvc(ns, "retained-claim", "node-retain")
         .await
@@ -365,7 +365,7 @@ async fn test_delete_reclaim_protects_unrelated_host_data() {
     });
     client.create_pvc(ns, pvc).await.unwrap();
 
-    let volume_mgr = LocalPathVolumeManager::new(config, client.clone());
+    let volume_mgr = LocalPathVolumeManager::new(config, client.clone(), "node-delete");
     let pv = volume_mgr
         .provision_volume_for_pvc(ns, "ephemeral-claim", "node-delete")
         .await
@@ -434,7 +434,7 @@ async fn test_normal_vs_shared_filesystem_path_behavior() {
     let normal_config = LocalPathConfig::new()
         .with_storage_path(normal_root.display().to_string())
         .with_shared_path(None);
-    let normal_mgr = LocalPathVolumeManager::new(normal_config, client.clone());
+    let normal_mgr = LocalPathVolumeManager::new(normal_config, client.clone(), "node-1");
     assert_eq!(normal_mgr.effective_base_path(), normal_root);
 
     let ns1 = "ns-normal";
@@ -460,7 +460,7 @@ async fn test_normal_vs_shared_filesystem_path_behavior() {
     let shared_config = LocalPathConfig::new()
         .with_storage_path(normal_root.display().to_string())
         .with_shared_path(Some(shared_root.display().to_string()));
-    let shared_mgr = LocalPathVolumeManager::new(shared_config, client.clone());
+    let shared_mgr = LocalPathVolumeManager::new(shared_config, client.clone(), "node-2");
     assert_eq!(shared_mgr.effective_base_path(), shared_root);
 
     let ns2 = "ns-shared";
@@ -571,7 +571,10 @@ async fn test_deterministic_pv_recovery_on_retry() {
             "persistentVolumeReclaimPolicy": "Retain",
             "storageClassName": "local-path",
             "local": { "path": storage_root.join(format!("{ns}_retry-claim_{pv_name}")).display().to_string() },
-            "claimRef": { "namespace": ns, "name": "retry-claim" }
+            "claimRef": { "namespace": ns, "name": "retry-claim", "uid": pvc_uid },
+            "nodeAffinity": { "required": { "nodeSelectorTerms": [{ "matchExpressions": [{
+                "key": "kubernetes.io/hostname", "operator": "In", "values": ["node-recovery"]
+            }]}]}}
         },
         "status": { "phase": "Bound" }
     });
@@ -581,7 +584,7 @@ async fn test_deterministic_pv_recovery_on_retry() {
     let pending_pvc = client.get_pvc(ns, "retry-claim").await.unwrap();
     assert_eq!(pending_pvc["status"]["phase"], "Pending");
 
-    let volume_mgr = LocalPathVolumeManager::new(config, client.clone());
+    let volume_mgr = LocalPathVolumeManager::new(config, client.clone(), "node-recovery");
 
     // Call provision_volume_for_pvc to recover the PV
     let recovered_pv = volume_mgr
@@ -624,7 +627,7 @@ async fn test_empty_storage_class_name_disables_dynamic_provisioning() {
     });
     client.create_pvc(ns, empty_sc_pvc).await.unwrap();
 
-    let volume_mgr = LocalPathVolumeManager::new(config, client.clone());
+    let volume_mgr = LocalPathVolumeManager::new(config, client.clone(), "node-1");
     let err = volume_mgr
         .provision_volume_for_pvc(ns, "manual-bind-claim", "node-1")
         .await
@@ -674,7 +677,7 @@ async fn test_default_storage_class_dynamic_provisioning_and_verify_binding() {
     let created_pvc = client.create_pvc(ns, pvc_req).await.unwrap();
     assert!(created_pvc["spec"].get("storageClassName").is_none());
 
-    let volume_mgr = LocalPathVolumeManager::new(config, client.clone());
+    let volume_mgr = LocalPathVolumeManager::new(config, client.clone(), "node-1");
     let pv = volume_mgr
         .provision_volume_for_pvc(ns, "omitted-sc-claim", "node-1")
         .await
@@ -733,10 +736,14 @@ async fn test_wait_for_first_consumer_delayed_binding_pass() {
     });
     client.create_pvc(ns, pvc_req).await.unwrap();
 
-    let service = LocalPathService::new(config.clone(), std::sync::Arc::new(client.clone()));
+    let service = LocalPathService::node_agent(
+        config.clone(),
+        std::sync::Arc::new(client.clone()),
+        "worker-node-42",
+    );
 
-    // 1. Binder pass without selected-node annotation: should NOT bind
-    service.bind_pending_volumes().await;
+    // 1. Agent pass without selected-node annotation: should NOT bind
+    service.sync_once().await;
 
     let pvc = client.get_pvc(ns, "delayed-claim").await.unwrap();
     assert_eq!(pvc["status"]["phase"], "Pending");
@@ -756,8 +763,8 @@ async fn test_wait_for_first_consumer_delayed_binding_pass() {
         .await
         .unwrap();
 
-    // 3. Binder pass now picks up the annotated PVC
-    service.bind_pending_volumes().await;
+    // 3. Agent pass now picks up the PVC annotated for its own node
+    service.sync_once().await;
 
     let bound_pvc = client.get_pvc(ns, "delayed-claim").await.unwrap();
     assert_eq!(bound_pvc["status"]["phase"], "Bound");
@@ -810,7 +817,7 @@ async fn test_pvc_pv_protection_and_in_use() {
     });
     client.create_pvc(ns, pvc_req).await.unwrap();
 
-    let volume_mgr = LocalPathVolumeManager::new(config, client.clone());
+    let volume_mgr = LocalPathVolumeManager::new(config, client.clone(), "node-1");
     let pv = volume_mgr
         .provision_volume_for_pvc(ns, "prot-claim", "node-1")
         .await
@@ -909,7 +916,7 @@ async fn test_csi_resources_lifecycle() {
         .with_volume_binding_mode("Immediate")
         .with_reclaim_policy("Delete");
 
-    let volume_mgr = LocalPathVolumeManager::new(config, client.clone());
+    let volume_mgr = LocalPathVolumeManager::new(config, client.clone(), "test-node-1");
 
     // 1. CSINode registration and query
     volume_mgr
@@ -1008,7 +1015,7 @@ async fn test_pvc_condition_and_pv_status_updates() {
         .with_volume_binding_mode("Immediate")
         .with_reclaim_policy("Delete");
 
-    let volume_mgr = LocalPathVolumeManager::new(config, client.clone());
+    let volume_mgr = LocalPathVolumeManager::new(config, client.clone(), "node-1");
 
     let ns = "test-status-updates";
     client.create_namespace(ns).await.unwrap();
@@ -1073,7 +1080,8 @@ async fn deleted_claims_release_only_owned_volumes_without_active_consumers() {
     ] {
         client
             .create_pv(json!({"apiVersion":"v1","kind":"PersistentVolume",
-            "metadata":{"name":name,"annotations":{"pv.kubernetes.io/provisioned-by":provisioner}},
+            "metadata":{"name":name,"annotations":{"pv.kubernetes.io/provisioned-by":provisioner,
+                "volume.kubernetes.io/selected-node":"node-a"}},
             "spec":{"capacity":{"storage":"1Mi"},"accessModes":["ReadWriteOnce"],
             "local":{"path":"/unused/test"},"claimRef":{"namespace":"reclaim-test","name":"gone"},
             "persistentVolumeReclaimPolicy":"Retain"},"status":{"phase":"Bound"}}))
@@ -1089,21 +1097,17 @@ async fn deleted_claims_release_only_owned_volumes_without_active_consumers() {
         )
         .await
         .unwrap();
-    let manager = LocalPathVolumeManager::new(LocalPathConfig::new(), client.clone());
-    manager.release_deleted_claims().await.unwrap();
+    let manager = LocalPathVolumeManager::new(LocalPathConfig::new(), client.clone(), "node-a");
+    manager.reclaim_released_volumes().await.unwrap();
     assert_eq!(
         client.get_pv("owned").await.unwrap()["status"]["phase"],
         "Bound"
     );
     client.delete_pod("reclaim-test", "consumer").await.unwrap();
-    manager.release_deleted_claims().await.unwrap();
+    manager.reclaim_released_volumes().await.unwrap();
     assert_eq!(
         client.get_pv("owned").await.unwrap()["status"]["phase"],
         "Released"
-    );
-    assert_eq!(
-        client.get_pv("owned").await.unwrap()["spec"]["volumeMode"],
-        "Filesystem"
     );
     assert_eq!(
         client.get_pv("unrelated").await.unwrap()["status"]["phase"],

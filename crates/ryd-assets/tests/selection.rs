@@ -63,8 +63,6 @@ fn build_offline_archive() -> (ryd_assets::DeclaredInventory, Vec<u8>) {
                 "cni-loopback" => AssetId::CniLoopback,
                 "image-coredns" => AssetId::ImageCoredns,
                 "image-pause" => AssetId::ImagePause,
-                "image-local-path" => AssetId::ImageLocalPath,
-                "image-local-path-helper" => AssetId::ImageLocalPathHelper,
                 "image-portainer-agent" => AssetId::ImagePortainerAgent,
                 "image-d2k" => AssetId::ImageD2k,
                 "image-ryd" => AssetId::ImageRyd,
@@ -75,8 +73,6 @@ fn build_offline_archive() -> (ryd_assets::DeclaredInventory, Vec<u8>) {
             let content = match id {
                 AssetId::ImageCoredns
                 | AssetId::ImagePause
-                | AssetId::ImageLocalPath
-                | AssetId::ImageLocalPathHelper
                 | AssetId::ImagePortainerAgent
                 | AssetId::ImageD2k
                 | AssetId::ImageRyd => gzip(&entry("layer.tar", b"test layer")),
@@ -124,7 +120,6 @@ fn external_dependency_builds_compile_without_embedded_payloads() {
         libc: Libc::Glibc,
     };
     let selector = AssetSelector::new(target, Variant::Online, Scope::LegacyExternalDeps)
-        .with_local_storage(true)
         .with_portainer_agent(true, None)
         .with_d2k(true);
 
@@ -156,8 +151,6 @@ fn external_dependency_builds_compile_without_embedded_payloads() {
     for id in [
         AssetId::ImageCoredns,
         AssetId::ImagePause,
-        AssetId::ImageLocalPath,
-        AssetId::ImageLocalPathHelper,
         AssetId::ImagePortainerAgent,
         AssetId::ImageD2k,
     ] {
@@ -169,61 +162,6 @@ fn external_dependency_builds_compile_without_embedded_payloads() {
 }
 
 #[test]
-fn local_storage_disabled_selection_requests_no_provisioner_image() {
-    let target = NodeTarget {
-        architecture: Architecture::Amd64,
-        libc: Libc::Glibc,
-    };
-
-    // When local storage is disabled:
-    let disabled_selector = AssetSelector::new(target, Variant::Offline, Scope::SupervisedBundle)
-        .with_local_storage(false);
-
-    assert_eq!(
-        disabled_selector.select_delivery(AssetId::ImageLocalPath),
-        SelectedDelivery::Disabled
-    );
-    assert_eq!(
-        disabled_selector.select_delivery(AssetId::ImageLocalPathHelper),
-        SelectedDelivery::Disabled
-    );
-    assert!(!disabled_selector.is_bundled(AssetId::ImageLocalPath));
-    assert!(!disabled_selector.is_bundled(AssetId::ImageLocalPathHelper));
-
-    // When local storage is enabled in Offline variant:
-    let enabled_offline = AssetSelector::new(target, Variant::Offline, Scope::SupervisedBundle)
-        .with_local_storage(true);
-
-    assert_eq!(
-        enabled_offline.select_delivery(AssetId::ImageLocalPath),
-        SelectedDelivery::Bundled
-    );
-    assert_eq!(
-        enabled_offline.select_delivery(AssetId::ImageLocalPathHelper),
-        SelectedDelivery::Bundled
-    );
-    assert!(enabled_offline.is_bundled(AssetId::ImageLocalPath));
-    assert!(enabled_offline.is_bundled(AssetId::ImageLocalPathHelper));
-
-    // When local storage is enabled in Online variant:
-    let enabled_online = AssetSelector::new(target, Variant::Online, Scope::SupervisedBundle)
-        .with_local_storage(true);
-
-    assert!(
-        enabled_online
-            .select_delivery(AssetId::ImageLocalPath)
-            .is_registry_pull()
-    );
-    assert!(
-        enabled_online
-            .select_delivery(AssetId::ImageLocalPathHelper)
-            .is_registry_pull()
-    );
-    assert!(!enabled_online.is_bundled(AssetId::ImageLocalPath));
-    assert!(!enabled_online.is_bundled(AssetId::ImageLocalPathHelper));
-}
-
-#[test]
 fn egress_denied_offline_fixtures_provide_supported_bundled_images() {
     let target = NodeTarget {
         architecture: Architecture::Arm64,
@@ -232,7 +170,6 @@ fn egress_denied_offline_fixtures_provide_supported_bundled_images() {
 
     // Valid offline build with supported features and egress denied succeeds
     let offline_selector = AssetSelector::new(target, Variant::Offline, Scope::SupervisedBundle)
-        .with_local_storage(true)
         .with_portainer_agent(true, None)
         .with_d2k(true)
         .with_egress_denied(true);
@@ -244,7 +181,6 @@ fn egress_denied_offline_fixtures_provide_supported_bundled_images() {
 
     // Online variant with egress denied fails because optional images require registry pull
     let online_selector = AssetSelector::new(target, Variant::Online, Scope::SupervisedBundle)
-        .with_local_storage(true)
         .with_egress_denied(true);
 
     let err = online_selector.validate().unwrap_err();
@@ -347,97 +283,6 @@ fn unsupported_target_features_are_rejected_or_unsupported() {
 }
 
 #[test]
-fn materializer_honors_asset_selection_filter() {
-    let (inventory, archive_data) = build_offline_archive();
-    let target = NodeTarget {
-        architecture: Architecture::Arm64,
-        libc: Libc::Glibc,
-    };
-
-    // Materialize with local storage disabled
-    let test_dir_no_storage = TestDir::new("ryd-test-no-storage");
-    let selector_no_storage = AssetSelector::new(target, Variant::Offline, Scope::SupervisedBundle)
-        .with_local_storage(false);
-
-    let mat_no_storage =
-        Materializer::new(inventory, test_dir_no_storage.path()).with_selector(selector_no_storage);
-
-    let outcome_no_storage = mat_no_storage
-        .materialize_from_archive(Cursor::new(&archive_data))
-        .expect("materialize without storage succeeds");
-
-    // Provisioner and helper image must NOT exist
-    let local_path_dest = mat_no_storage
-        .layout()
-        .resolve_destination(test_dir_no_storage.path(), AssetId::ImageLocalPath)
-        .unwrap();
-    let helper_dest = mat_no_storage
-        .layout()
-        .resolve_destination(test_dir_no_storage.path(), AssetId::ImageLocalPathHelper)
-        .unwrap();
-
-    assert!(
-        !local_path_dest.exists(),
-        "local-path image must not be extracted when local storage is disabled"
-    );
-    assert!(
-        !helper_dest.exists(),
-        "helper image must not be extracted when local storage is disabled"
-    );
-    assert!(outcome_no_storage.get(AssetId::ImageLocalPath).is_none());
-    assert!(
-        outcome_no_storage
-            .get(AssetId::ImageLocalPathHelper)
-            .is_none()
-    );
-
-    // Executables must still exist
-    let containerd_dest = mat_no_storage
-        .layout()
-        .resolve_destination(test_dir_no_storage.path(), AssetId::Containerd)
-        .unwrap();
-    assert!(containerd_dest.exists(), "containerd must exist");
-
-    // Now repeat with local storage enabled
-    let (inventory2, _) = build_offline_archive();
-    let test_dir_with_storage = TestDir::new("ryd-test-with-storage");
-    let selector_with_storage =
-        AssetSelector::new(target, Variant::Offline, Scope::SupervisedBundle)
-            .with_local_storage(true);
-
-    let mat_with_storage = Materializer::new(inventory2, test_dir_with_storage.path())
-        .with_selector(selector_with_storage);
-
-    let outcome_with_storage = mat_with_storage
-        .materialize_from_archive(Cursor::new(&archive_data))
-        .expect("materialize with storage succeeds");
-
-    let local_path_dest2 = mat_with_storage
-        .layout()
-        .resolve_destination(test_dir_with_storage.path(), AssetId::ImageLocalPath)
-        .unwrap();
-    let helper_dest2 = mat_with_storage
-        .layout()
-        .resolve_destination(test_dir_with_storage.path(), AssetId::ImageLocalPathHelper)
-        .unwrap();
-
-    assert!(
-        local_path_dest2.exists(),
-        "local-path image must be extracted when local storage is enabled"
-    );
-    assert!(
-        helper_dest2.exists(),
-        "helper image must be extracted when local storage is enabled"
-    );
-    assert!(outcome_with_storage.get(AssetId::ImageLocalPath).is_some());
-    assert!(
-        outcome_with_storage
-            .get(AssetId::ImageLocalPathHelper)
-            .is_some()
-    );
-}
-
-#[test]
 fn single_asset_selection_rejects_disabled_and_registry_images_before_reading() {
     struct MustNotRead;
     impl std::io::Read for MustNotRead {
@@ -450,16 +295,6 @@ fn single_asset_selection_rejects_disabled_and_registry_images_before_reading() 
         libc: Libc::Glibc,
     };
     for (id, selector) in [
-        (
-            AssetId::ImageLocalPath,
-            AssetSelector::new(target, Variant::Offline, Scope::SupervisedBundle)
-                .with_local_storage(false),
-        ),
-        (
-            AssetId::ImageLocalPathHelper,
-            AssetSelector::new(target, Variant::Offline, Scope::SupervisedBundle)
-                .with_local_storage(false),
-        ),
         (
             AssetId::ImagePortainerAgent,
             AssetSelector::new(target, Variant::Offline, Scope::SupervisedBundle)
@@ -516,7 +351,6 @@ fn directory_and_provider_selection_skip_excluded_payloads() {
         libc: Libc::Glibc,
     };
     let selector = AssetSelector::new(target, Variant::Offline, Scope::SupervisedBundle)
-        .with_local_storage(false)
         .with_portainer_agent(true, Some("example.invalid/custom:tag".into()));
     let source = TestDir::new("ryd-selected-source");
     for (id, path, _, _) in inventory.bundled_assets() {
@@ -546,12 +380,7 @@ fn directory_and_provider_selection_skip_excluded_payloads() {
         })
         .unwrap();
     for result in [&directory, &provider] {
-        for id in [
-            AssetId::ImageLocalPath,
-            AssetId::ImageLocalPathHelper,
-            AssetId::ImagePortainerAgent,
-            AssetId::ImageD2k,
-        ] {
+        for id in [AssetId::ImagePortainerAgent, AssetId::ImageD2k] {
             assert!(result.get(id).is_none());
         }
         assert!(result.get(AssetId::Containerd).is_some());

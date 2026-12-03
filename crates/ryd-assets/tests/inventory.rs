@@ -86,8 +86,6 @@ fn assert_image_contract(
     assert_delivery(inventory, AssetId::ImageCoredns, true);
     assert_delivery(inventory, AssetId::ImagePause, true);
     if variant == Variant::Offline {
-        assert_delivery(inventory, AssetId::ImageLocalPath, true);
-        assert_delivery(inventory, AssetId::ImageLocalPathHelper, true);
         assert_delivery(
             inventory,
             AssetId::ImagePortainerAgent,
@@ -114,8 +112,6 @@ fn all_sixteen_target_variant_cells_have_exact_declared_roles() {
         "cni-loopback",
         "image-coredns",
         "image-pause",
-        "image-local-path",
-        "image-local-path-helper",
         "image-portainer-agent",
         "image-d2k",
         "image-ryd",
@@ -152,13 +148,13 @@ fn all_sixteen_target_variant_cells_have_exact_declared_roles() {
                     Limits::default(),
                 )
                 .expect("complete cell");
-                assert_eq!(inventory.assets().len(), 15);
+                assert_eq!(inventory.assets().len(), 13);
                 assert_eq!(
                     inventory.bundled_assets().len(),
                     if variant == Variant::Online {
                         10
                     } else {
-                        15 - unavailable
+                        13 - unavailable
                     }
                 );
                 assert_eq!(
@@ -233,7 +229,7 @@ fn structural_linux_arm64_glibc_manifests_validate_both_variants() {
             Limits::default(),
         )
         .expect("valid online arm64 glibc inventory");
-    assert_eq!(online.assets().len(), 15);
+    assert_eq!(online.assets().len(), 13);
     assert_eq!(online.bundled_assets().len(), 10);
     assert_image_contract(&online, Architecture::Arm64, Variant::Online);
     assert_optional_support(&online, Architecture::Arm64);
@@ -246,8 +242,8 @@ fn structural_linux_arm64_glibc_manifests_validate_both_variants() {
             Limits::default(),
         )
         .expect("valid offline arm64 glibc inventory");
-    assert_eq!(offline.assets().len(), 15);
-    assert_eq!(offline.bundled_assets().len(), 15);
+    assert_eq!(offline.assets().len(), 13);
+    assert_eq!(offline.bundled_assets().len(), 13);
     assert_image_contract(&offline, Architecture::Arm64, Variant::Offline);
     assert_optional_support(&offline, Architecture::Arm64);
     assert_structural_placeholders(online_bytes, &online);
@@ -264,7 +260,7 @@ fn structural_linux_amd64_glibc_manifest_validates_online_variant() {
             Limits::default(),
         )
         .expect("valid online amd64 glibc inventory");
-    assert_eq!(online.assets().len(), 15);
+    assert_eq!(online.assets().len(), 13);
     assert_eq!(online.bundled_assets().len(), 10);
     assert_image_contract(&online, Architecture::Amd64, Variant::Online);
     assert_optional_support(&online, Architecture::Amd64);
@@ -427,16 +423,6 @@ const EXPECTED_OFFLINE_ARM64: &[(AssetId, u64, &str)] = &[
         AssetId::ImagePause,
         277_677,
         "012543d9e326717065a20db77e054190ae25e6bdfcf68b3e3793d4b55727f0c5",
-    ),
-    (
-        AssetId::ImageLocalPath,
-        84_212_031,
-        "36f9db385a63293a58c1c8308da6341e59072c78cb3c255766243f002b464373",
-    ),
-    (
-        AssetId::ImageLocalPathHelper,
-        1_912_967,
-        "10d8c9d113fdc1c5fa1cbb2a941dd33f31e0da986e9852c6d5e6024fad052278",
     ),
     (
         AssetId::ImagePortainerAgent,

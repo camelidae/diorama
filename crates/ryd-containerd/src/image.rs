@@ -11,10 +11,6 @@ use tonic::transport::Channel;
 
 pub const DEFAULT_COREDNS_IMAGE: &str = "docker.io/coredns/coredns:1.14.4";
 pub const DEFAULT_PAUSE_IMAGE: &str = "docker.io/portainer/pause:latest";
-pub const DEFAULT_LOCAL_PATH_IMAGE: &str = "docker.io/rancher/local-path-provisioner:v0.0.36";
-/// Reference carried by the smaller, locally built offline archive.
-pub const BUNDLED_LOCAL_PATH_IMAGE: &str = "ghcr.io/heimsbru/ryd-local-path-provisioner:v0.0.36-1";
-pub const DEFAULT_BUSYBOX_IMAGE: &str = "docker.io/library/busybox:latest";
 pub const DEFAULT_PORTAINER_AGENT_IMAGE: &str = "docker.io/portainer/agent:lts";
 pub const DEFAULT_D2K_IMAGE: &str = "docker.io/portainer/d2k:1.2.3";
 
@@ -29,7 +25,6 @@ pub struct ImageTarget {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ImageImportConfig {
     pub images_dir: PathBuf,
-    pub local_storage_enabled: bool,
     pub portainer_edge_enabled: bool,
     pub portainer_edge_image: Option<String>,
     pub d2k_enabled: bool,
@@ -39,7 +34,6 @@ impl ImageImportConfig {
     pub fn new(images_dir: impl AsRef<Path>) -> Self {
         Self {
             images_dir: images_dir.as_ref().to_path_buf(),
-            local_storage_enabled: true,
             portainer_edge_enabled: false,
             portainer_edge_image: None,
             d2k_enabled: false,
@@ -49,7 +43,6 @@ impl ImageImportConfig {
     pub fn from_config(config: &Config, images_dir: impl AsRef<Path>) -> Self {
         Self {
             images_dir: images_dir.as_ref().to_path_buf(),
-            local_storage_enabled: config.storage.local_path.enabled,
             portainer_edge_enabled: !config.portainer.edge_id.is_empty(),
             portainer_edge_image: if config.portainer.image.is_empty() {
                 None
@@ -76,21 +69,6 @@ impl ImageImportConfig {
                 required: true,
             },
         ];
-
-        if self.local_storage_enabled {
-            targets.push(ImageTarget {
-                id: AssetId::ImageLocalPath,
-                reference: self.local_path_image().into(),
-                filename: "local-path-provisioner.tar.gz".into(),
-                required: true,
-            });
-            targets.push(ImageTarget {
-                id: AssetId::ImageLocalPathHelper,
-                reference: DEFAULT_BUSYBOX_IMAGE.into(),
-                filename: "busybox.tar.gz".into(),
-                required: false,
-            });
-        }
 
         if self.portainer_edge_enabled {
             let edge_image = self
@@ -123,25 +101,9 @@ impl ImageImportConfig {
         targets
     }
 
-    /// Match the storage deployment to the image this runtime imports or pulls.
-    /// The bundled reference is not published for anonymous registry pulls.
-    pub fn local_path_image(&self) -> &'static str {
-        if std::fs::metadata(self.images_dir.join("local-path-provisioner.tar.gz"))
-            .is_ok_and(|metadata| metadata.is_file() && metadata.len() > 0)
-        {
-            BUNDLED_LOCAL_PATH_IMAGE
-        } else {
-            DEFAULT_LOCAL_PATH_IMAGE
-        }
-    }
-
     /// Returns list of disabled image asset IDs that must NOT be imported.
     pub fn disabled_targets(&self) -> Vec<AssetId> {
         let mut disabled = Vec::new();
-        if !self.local_storage_enabled {
-            disabled.push(AssetId::ImageLocalPath);
-            disabled.push(AssetId::ImageLocalPathHelper);
-        }
         if !self.portainer_edge_enabled {
             disabled.push(AssetId::ImagePortainerAgent);
         }
