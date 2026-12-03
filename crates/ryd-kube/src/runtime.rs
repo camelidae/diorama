@@ -1610,6 +1610,12 @@ fn register_external_runtime(
     Ok(builder.register_external_cri(cri_service))
 }
 
+/// Resolves the opt-in synthetic companion node. A cluster that already has
+/// more than one real node never needs it.
+fn companion_node_enabled(config: &ryd_config::Config, multi_node: bool) -> bool {
+    config.kubernetes.kubelet.companion_node.unwrap_or(false) && !multi_node
+}
+
 fn register_workload_path(
     mut builder: RuntimeBuilder,
     ctx: WorkloadContext<'_>,
@@ -1664,6 +1670,8 @@ fn register_workload_path(
         );
         kubelet_opts.runtime_endpoint = format!("unix://{}", socket_path.display());
         kubelet_opts.container_mode = is_container;
+        let multi_node = ctx.assigned_node_id > 1 || !ctx.peer_routes.is_empty();
+        kubelet_opts.companion_node = companion_node_enabled(builder.config().config(), multi_node);
         let timeout = builder.policy.startup_timeout();
         builder = builder.register_component(crate::runtime_class::registration(
             socket_path.clone(),
@@ -1689,7 +1697,7 @@ fn register_workload_path(
             ctx.apiserver_service.clone(),
             runtime_provider,
         );
-        if ctx.assigned_node_id > 1 || !ctx.peer_routes.is_empty() {
+        if multi_node {
             kubelet_service = kubelet_service.with_multi_node(true);
         }
         builder = builder.register_kubelet(kubelet_service, runtime_id);

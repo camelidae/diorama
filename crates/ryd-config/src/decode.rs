@@ -471,11 +471,7 @@ fn is_map(path: &str) -> bool {
     )
 }
 fn nullable(path: &str) -> bool {
-    is_map(path)
-        || matches!(
-            path,
-            "runtime.containerMode" | "kubernetes.apiServer.extraSANs"
-        )
+    is_map(path) || optional_bool(path) || path == "kubernetes.apiServer.extraSANs"
 }
 fn string_value(value: Value, path: &str) -> Result<Value, ConfigError> {
     match value {
@@ -573,7 +569,7 @@ fn overlay(
         }
     } else if target.is_string() {
         *target = string_value(input, path)?;
-    } else if target.is_boolean() || path == "runtime.containerMode" {
+    } else if target.is_boolean() || optional_bool(path) {
         if !input.is_boolean() {
             return Err(error(ErrorKind::Type, path, "expected a boolean"));
         }
@@ -601,6 +597,14 @@ fn overlay(
         ));
     }
     Ok(())
+}
+
+/// An unset optional boolean serializes as null, so its typed target carries no
+/// type to match against.
+fn optional_bool(path: &str) -> bool {
+    crate::FIELDS
+        .iter()
+        .any(|field| field.path == path && field.kind == crate::FieldType::OptionalBool)
 }
 
 /// Decode the first YAML document over typed defaults. Does not read environment,

@@ -20,6 +20,7 @@ pub const STRUCT_FIELD_PATHS: &[&str] = &[
     "kubernetes.nodeName",
     "kubernetes.apiServer.extraSANs",
     "kubernetes.apiServer.startupTimeoutSeconds",
+    "kubernetes.kubelet.companionNode",
     "kubernetes.kubelet.cpuManager.policy",
     "kubernetes.kubelet.cpuManager.policyOptions",
     "kubernetes.kubelet.cpuManager.reservedCPUs",
@@ -279,6 +280,9 @@ fn serialize_kubernetes(config: &Config) -> String {
         serde_json::to_string(&config.kubernetes.kubelet.cpu_manager.reserved_cpus).unwrap()
     ));
     let mut kubelet_parts = Vec::new();
+    if let Some(enabled) = config.kubernetes.kubelet.companion_node {
+        kubelet_parts.push(format!("\"companionNode\":{enabled}"));
+    }
     kubelet_parts.push(format!("\"cpuManager\":{{{}}}", cpu_parts.join(",")));
     if let Some(ref sys) = config.kubernetes.kubelet.system_reserved
         && !sys.is_empty()

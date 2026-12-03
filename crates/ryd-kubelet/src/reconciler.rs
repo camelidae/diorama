@@ -2559,6 +2559,7 @@ pub struct PodReconciler {
     started_pods: Arc<Mutex<BTreeSet<String>>>,
     observed_taint_times: Arc<Mutex<BTreeMap<(String, String), u64>>>,
     multi_node: bool,
+    companion_node: bool,
 }
 
 type CachedPodCertificateKey = ryd_pki::PodCertificateKeyData;
@@ -2611,7 +2612,21 @@ impl PodReconciler {
             started_pods: Arc::new(Mutex::new(BTreeSet::new())),
             observed_taint_times: Arc::new(Mutex::new(BTreeMap::new())),
             multi_node: false,
+            companion_node: false,
         }
+    }
+
+    /// Enables the synthetic companion worker node used by single-node tests.
+    #[must_use]
+    pub fn with_companion_node(mut self, companion_node: bool) -> Self {
+        self.companion_node = companion_node;
+        self
+    }
+
+    /// Reports whether the synthetic companion worker node is enabled.
+    #[must_use]
+    pub fn has_companion_node(&self) -> bool {
+        self.companion_node
     }
 
     #[must_use]
@@ -2769,10 +2784,13 @@ impl PodReconciler {
         if self.multi_node {
             return name == self.node_name;
         }
-        if name == self.node_name
-            || name == self.companion_node_name()
-            || name.starts_with("ryd-node")
-        {
+        // A real node may legitimately be named "<primary>-worker", so the
+        // companion name is never accepted by the prefix rule below when the
+        // synthetic companion is disabled.
+        if name == self.companion_node_name() {
+            return self.companion_node;
+        }
+        if name == self.node_name || name.starts_with("ryd-node") {
             return true;
         }
         if let Ok(set) = self.registered_nodes.lock()
@@ -2826,12 +2844,14 @@ impl PodReconciler {
                 self.runtime.provider_name(),
                 namespace,
             ));
-            reports.extend(check_pod_restart_need(
-                pod,
-                &companion_name,
-                self.runtime.provider_name(),
-                namespace,
-            ));
+            if self.companion_node {
+                reports.extend(check_pod_restart_need(
+                    pod,
+                    &companion_name,
+                    self.runtime.provider_name(),
+                    namespace,
+                ));
+            }
         }
         Ok(reports)
     }
@@ -3155,9 +3175,10 @@ impl PodReconciler {
             node_docs.push(p);
         }
         let companion_name = self.companion_node_name();
-        if !node_docs
-            .iter()
-            .any(|n| n.pointer("/metadata/name").and_then(Value::as_str) == Some(&companion_name))
+        if self.companion_node
+            && !node_docs.iter().any(|n| {
+                n.pointer("/metadata/name").and_then(Value::as_str) == Some(&companion_name)
+            })
             && let Ok(c) = self.client.get_node(&companion_name).await
         {
             node_docs.push(c);
@@ -7880,6 +7901,40 @@ mod tests {
         (client, reconciler, runtime)
     }
 
+    /// Same fixture with the test-only companion worker node enabled.
+    fn setup_companion_reconciler_test(
+        dir: &tempfile::TempDir,
+        node_name: &str,
+    ) -> (
+        Arc<ryd_apiserver::KubernetesApiClient>,
+        PodReconciler,
+        Arc<crate::mock::MockRuntimeProvider>,
+    ) {
+        let (client, reconciler, runtime) = setup_reconciler_test(dir, node_name);
+        (client, reconciler.with_companion_node(true), runtime)
+    }
+
+    #[tokio::test]
+    async fn companion_node_is_managed_only_when_enabled() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (_client, reconciler, _runtime) = setup_reconciler_test(&temp, "primary");
+        assert!(reconciler.is_managed_node("primary"));
+        assert!(!reconciler.is_managed_node("primary-worker"));
+        assert!(
+            reconciler
+                .with_companion_node(true)
+                .is_managed_node("primary-worker")
+        );
+    }
+
+    #[tokio::test]
+    async fn disabled_companion_is_rejected_despite_the_node_name_prefix_rule() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let (_client, reconciler, _runtime) = setup_reconciler_test(&temp, "ryd-node");
+        assert!(!reconciler.is_managed_node("ryd-node-worker"));
+        assert!(reconciler.is_managed_node("ryd-node-2"));
+    }
+
     async fn create_test_node(client: &ryd_apiserver::KubernetesApiClient, name: &str) {
         let node = json!({
             "apiVersion": "v1",
@@ -7913,7 +7968,7 @@ mod tests {
     #[tokio::test]
     async fn test_nodeselector_targeting_second_node_schedules_onto_it() {
         let temp = tempfile::TempDir::new().unwrap();
-        let (client, reconciler, _runtime) = setup_reconciler_test(&temp, "ryd-node");
+        let (client, reconciler, _runtime) = setup_companion_reconciler_test(&temp, "ryd-node");
 
         // Create both nodes
         create_test_node(&client, "ryd-node").await;
@@ -7958,7 +8013,7 @@ mod tests {
     #[tokio::test]
     async fn test_hostport_conflict_with_wildcard_hostip_marks_second_pod_unschedulable() {
         let temp = tempfile::TempDir::new().unwrap();
-        let (client, reconciler, _runtime) = setup_reconciler_test(&temp, "ryd-node");
+        let (client, reconciler, _runtime) = setup_companion_reconciler_test(&temp, "ryd-node");
 
         create_test_node(&client, "ryd-node").await;
         create_test_node(&client, "ryd-node-worker").await;
@@ -8059,7 +8114,7 @@ mod tests {
     #[tokio::test]
     async fn test_hostport_conflict_with_omitted_hostip_marks_second_pod_unschedulable() {
         let temp = tempfile::TempDir::new().unwrap();
-        let (client, reconciler, _runtime) = setup_reconciler_test(&temp, "ryd-node");
+        let (client, reconciler, _runtime) = setup_companion_reconciler_test(&temp, "ryd-node");
 
         create_test_node(&client, "ryd-node").await;
         create_test_node(&client, "ryd-node-worker").await;
@@ -8140,7 +8195,7 @@ mod tests {
     #[tokio::test]
     async fn test_hostport_conflict_with_explicit_spec_nodename_leaves_pending() {
         let temp = tempfile::TempDir::new().unwrap();
-        let (client, reconciler, runtime) = setup_reconciler_test(&temp, "ryd-node");
+        let (client, reconciler, runtime) = setup_companion_reconciler_test(&temp, "ryd-node");
 
         create_test_node(&client, "ryd-node").await;
         create_test_node(&client, "ryd-node-worker").await;
@@ -8227,7 +8282,7 @@ mod tests {
     #[tokio::test]
     async fn test_hostport_on_different_nodes_no_conflict() {
         let temp = tempfile::TempDir::new().unwrap();
-        let (client, reconciler, _runtime) = setup_reconciler_test(&temp, "ryd-node");
+        let (client, reconciler, _runtime) = setup_companion_reconciler_test(&temp, "ryd-node");
 
         create_test_node(&client, "ryd-node").await;
         create_test_node(&client, "ryd-node-worker").await;

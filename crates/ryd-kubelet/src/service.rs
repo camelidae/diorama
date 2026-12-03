@@ -68,6 +68,7 @@ impl KubeletService {
             &options.node_name,
             &options.node_ip,
         )
+        .with_companion_node(options.companion_node)
         .with_cluster_dns(options.cluster_dns.clone())
         .with_cluster_domain(options.cluster_domain.clone())
         .with_cpu_manager(cpu_manager)
@@ -107,6 +108,7 @@ impl KubeletService {
             &options.node_name,
             &options.node_ip,
         )
+        .with_companion_node(options.companion_node)
         .with_cluster_dns(options.cluster_dns.clone())
         .with_cluster_domain(options.cluster_domain.clone())
         .with_cpu_manager(cpu_manager)
@@ -328,6 +330,7 @@ impl KubeletService {
     pub fn log_source(&self) -> KubeletLogSource {
         KubeletLogSource {
             node_name: self.options.node_name.clone(),
+            companion_node: self.options.companion_node,
             runtime: self.runtime.clone(),
         }
     }
@@ -337,6 +340,7 @@ impl KubeletService {
     pub fn exec_source(&self) -> KubeletExecSource {
         KubeletExecSource {
             node_name: self.options.node_name.clone(),
+            companion_node: self.options.companion_node,
             runtime: self.runtime.clone(),
         }
     }
@@ -872,6 +876,7 @@ async fn handle_remote_exec_rpc(body: &[u8], exec_source: &KubeletExecSource) ->
 #[derive(Clone, Debug)]
 pub struct KubeletLogSource {
     node_name: String,
+    companion_node: bool,
     runtime: Arc<dyn RuntimeProvider>,
 }
 
@@ -888,7 +893,9 @@ impl PodLogReader for KubeletLogSource {
             .unwrap_or("unknown");
         let assigned = pod.pointer("/spec/nodeName").and_then(Value::as_str);
         let companion_node = crate::config::companion_node_name(&self.node_name);
-        if assigned != Some(self.node_name.as_str()) && assigned != Some(companion_node.as_str()) {
+        if assigned != Some(self.node_name.as_str())
+            && !(self.companion_node && assigned == Some(companion_node.as_str()))
+        {
             return Err(ApiserverError::BadRequest {
                 message: format!("pod {name} is not assigned to node {}", self.node_name),
             });
@@ -1002,6 +1009,7 @@ impl PodLogReader for KubeletLogSource {
 #[derive(Clone, Debug)]
 pub struct KubeletExecSource {
     node_name: String,
+    companion_node: bool,
     runtime: Arc<dyn RuntimeProvider>,
 }
 
@@ -1019,7 +1027,9 @@ impl PodExec for KubeletExecSource {
             .unwrap_or("unknown");
         let assigned = pod.pointer("/spec/nodeName").and_then(Value::as_str);
         let companion_node = crate::config::companion_node_name(&self.node_name);
-        if assigned != Some(self.node_name.as_str()) && assigned != Some(companion_node.as_str()) {
+        if assigned != Some(self.node_name.as_str())
+            && !(self.companion_node && assigned == Some(companion_node.as_str()))
+        {
             return Err(ApiserverError::BadRequest {
                 message: format!("pod {name} is not assigned to node {}", self.node_name),
             });

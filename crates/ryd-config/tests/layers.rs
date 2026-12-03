@@ -68,7 +68,7 @@ fn samples(path: &str, kind: FieldType) -> (&'static str, &'static str, Value, V
 }
 #[test]
 fn every_binding_obeys_file_environment_explicit_flag_precedence() {
-    assert_eq!(INPUT_BINDINGS.len(), 31);
+    assert_eq!(INPUT_BINDINGS.len(), 32);
     for binding in INPUT_BINDINGS {
         let field = FIELDS.iter().find(|v| v.path == binding.path).unwrap();
         let (lo, hi, low, high) = samples(binding.path, field.kind);
@@ -196,12 +196,12 @@ fn every_binding_matches_the_independent_go_schema_capture() {
     let source: Value =
         serde_json::from_str(include_str!("fixtures/bindings-reference.json")).unwrap();
     let settings = source["settings"].as_array().unwrap();
-    assert_eq!(settings.len() + 1, INPUT_BINDINGS.len());
-    // The managed backend selector extends the captured Go schema.
-    for binding in INPUT_BINDINGS
-        .iter()
-        .filter(|binding| binding.path != "runtime.backend")
-    {
+    assert_eq!(settings.len() + 2, INPUT_BINDINGS.len());
+    // The managed backend selector and the test-only companion node extend the
+    // captured Go schema.
+    for binding in INPUT_BINDINGS.iter().filter(|binding| {
+        binding.path != "runtime.backend" && binding.path != "kubernetes.kubelet.companionNode"
+    }) {
         let expected = settings
             .iter()
             .find(|field| field["path"] == binding.path)
@@ -414,4 +414,47 @@ fn managed_runtime_selector_rejects_unknown_backends_and_external_endpoints() {
     let cleared =
         ryd_config::apply_merge_patch(&config, &json!({"runtime":{"backend":null}})).unwrap();
     assert_eq!(cleared.runtime.backend, "");
+}
+#[test]
+fn companion_node_is_unset_by_default_and_follows_layer_precedence() {
+    let unset = resolve("", &BTreeMap::new(), &ExplicitFlags::default()).unwrap();
+    assert_eq!(unset.kubernetes.kubelet.companion_node, None);
+    assert!(
+        !render_effective_yaml(&unset)
+            .unwrap()
+            .contains("companionNode")
+    );
+
+    let from_file = resolve(
+        "kubernetes: {kubelet: {companionNode: true}}\n",
+        &BTreeMap::new(),
+        &ExplicitFlags::default(),
+    )
+    .unwrap();
+    assert_eq!(from_file.kubernetes.kubelet.companion_node, Some(true));
+    assert!(
+        render_effective_yaml(&from_file)
+            .unwrap()
+            .contains("companionNode: true")
+    );
+
+    let environment =
+        BTreeMap::from([("RYD_KUBELET_COMPANION_NODE".to_string(), "true".to_string())]);
+    let from_environment = resolve("", &environment, &ExplicitFlags::default()).unwrap();
+    assert_eq!(
+        from_environment.kubernetes.kubelet.companion_node,
+        Some(true)
+    );
+
+    let flags = ExplicitFlags(BTreeMap::from([(
+        "kubelet-companion-node".to_string(),
+        "false".to_string(),
+    )]));
+    let flag_wins = resolve(
+        "kubernetes: {kubelet: {companionNode: true}}\n",
+        &environment,
+        &flags,
+    )
+    .unwrap();
+    assert_eq!(flag_wins.kubernetes.kubelet.companion_node, Some(false));
 }

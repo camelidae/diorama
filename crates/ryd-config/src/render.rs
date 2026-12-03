@@ -17,6 +17,7 @@ pub fn render_effective_yaml(config: &Config) -> Result<String, ConfigError> {
         "kubernetes.nodeName",
         "runtime.backend",
         "runtime.containerMode",
+        "kubernetes.kubelet.companionNode",
         "kubernetes.apiServer.extraSANs",
         "kubernetes.kubelet.systemReserved",
         "kubernetes.kubelet.cpuManager.policyOptions",

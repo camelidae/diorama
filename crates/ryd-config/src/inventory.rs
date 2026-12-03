@@ -61,6 +61,13 @@ pub const FIELDS: &[FieldSpec] = &[
         immutable: false,
     },
     FieldSpec {
+        path: "kubernetes.kubelet.companionNode",
+        kind: FieldType::OptionalBool,
+        owner: "E07/E10/E11/E13",
+        secret: false,
+        immutable: false,
+    },
+    FieldSpec {
         path: "kubernetes.kubelet.cpuManager.policy",
         kind: FieldType::String,
         owner: "E07/E10/E11/E13",
