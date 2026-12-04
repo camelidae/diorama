@@ -476,3 +476,194 @@ async fn test_remote_datastore_client_and_bootstrap_token_revocation() {
         "expected revoked rejection, got {resp:?}"
     );
 }
+
+#[tokio::test]
+async fn test_peer_quic_listener_rejects_no_cert_kv_and_watch() {
+    use ryd_datastore::{RemoteKvRequest, execute_remote_kv_rpc, start_remote_kv_watch};
+
+    let tmp = tempdir().unwrap();
+    let (_seed_pki, seed_engine, seed_peer_addr) = start_seed_controller(tmp.path()).await;
+
+    let seed_client = DatastoreClient::new(seed_engine.clone());
+    seed_client
+        .create(
+            "/registry/secrets/default/db-pass",
+            b"super-secret".to_vec(),
+        )
+        .await
+        .unwrap();
+
+    // No-cert H3 client must be denied for all KV RPCs (Get, List, Create, Update, Delete, CurrentRevision, Watch).
+    let no_cert_client = DatastoreClient::new_remote(seed_peer_addr, None, None);
+    assert!(
+        no_cert_client
+            .get("/registry/secrets/default/db-pass")
+            .await
+            .is_err(),
+        "no-cert get must be denied"
+    );
+    assert!(
+        no_cert_client.list("/registry/secrets/").await.is_err(),
+        "no-cert list must be denied"
+    );
+    assert!(
+        no_cert_client
+            .create("/ryd-sec-assess/marker", b"pwned".to_vec())
+            .await
+            .is_err(),
+        "no-cert create must be denied"
+    );
+    assert!(
+        no_cert_client
+            .update(
+                "/registry/secrets/default/db-pass",
+                b"hijacked".to_vec(),
+                None
+            )
+            .await
+            .is_err(),
+        "no-cert update must be denied"
+    );
+    assert!(
+        no_cert_client
+            .delete("/registry/secrets/default/db-pass", None)
+            .await
+            .is_err(),
+        "no-cert delete must be denied"
+    );
+    assert!(
+        execute_remote_kv_rpc(
+            seed_peer_addr,
+            None,
+            None,
+            &RemoteKvRequest::CurrentRevision
+        )
+        .await
+        .is_err(),
+        "no-cert CurrentRevision must be denied"
+    );
+
+    let mut no_cert_watch =
+        start_remote_kv_watch(seed_peer_addr, None, None, "/registry/".to_string()).await;
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    seed_client
+        .create(
+            "/registry/secrets/default/after-watch",
+            b"secret-2".to_vec(),
+        )
+        .await
+        .unwrap();
+    assert!(
+        no_cert_watch.recv().await.is_err(),
+        "no-cert watch stream must be closed without delivering events"
+    );
+
+    assert!(
+        seed_client
+            .get("/ryd-sec-assess/marker")
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(
+        seed_client
+            .get("/registry/secrets/default/db-pass")
+            .await
+            .unwrap()
+            .unwrap()
+            .value,
+        b"super-secret"
+    );
+}
+
+#[tokio::test]
+async fn test_peer_quic_listener_rejects_untrusted_ca_and_enforces_raft_eku() {
+    use ryd_datastore::{RemoteKvRequest, execute_remote_kv_rpc};
+
+    let tmp = tempdir().unwrap();
+    let localhost: IpAddr = "127.0.0.1".parse().unwrap();
+    let (seed_pki, seed_engine, seed_peer_addr) = start_seed_controller(tmp.path()).await;
+
+    let seed_client = DatastoreClient::new(seed_engine.clone());
+    seed_client
+        .create(
+            "/registry/secrets/default/db-pass",
+            b"super-secret".to_vec(),
+        )
+        .await
+        .unwrap();
+
+    // No-cert H3 client must be denied for Raft peer stream.
+    let rogue_peers = BTreeMap::from([(1u64, seed_peer_addr)]);
+    let (rogue_engine, _) = DatastoreEngine::open(
+        DatastoreConfig::new(tmp.path().join("rogue-raft"))
+            .with_cluster(99, "127.0.0.1:0".parse().unwrap(), rogue_peers)
+            .with_dynamic_join(true),
+    )
+    .unwrap();
+    let _ = connect_quic_peer(1, seed_peer_addr, None, None, rogue_engine.clone()).await;
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    assert!(rogue_engine.raft().leader_id().await.is_none());
+    assert!(
+        rogue_engine
+            .get("/registry/secrets/default/db-pass")
+            .await
+            .unwrap()
+            .is_none()
+    );
+
+    // 3. Client presenting a certificate signed by an untrusted CA must be refused at TLS handshake.
+    let rogue_pki = tmp.path().join("rogue-pki");
+    std::fs::create_dir_all(&rogue_pki).unwrap();
+    ClusterPki::new(ClusterPkiConfig::new(
+        rogue_pki.clone(),
+        "rogue-node".to_string(),
+        localhost,
+    ))
+    .reconcile()
+    .unwrap();
+    assert!(
+        execute_remote_kv_rpc(
+            seed_peer_addr,
+            Some(&rogue_pki.join("datastore-server.crt")),
+            Some(&rogue_pki.join("datastore-server.key")),
+            &RemoteKvRequest::List {
+                prefix: "/registry/".to_string(),
+            },
+        )
+        .await
+        .is_err(),
+        "client certificate from untrusted CA must be rejected"
+    );
+
+    // 4. Client with datastore-client.crt (ClientAuth EKU only) is authorized for KV, but denied for Raft.
+    let valid_kv_client = DatastoreClient::new_remote(
+        seed_peer_addr,
+        Some(seed_pki.join("datastore-client.crt")),
+        Some(seed_pki.join("datastore-client.key")),
+    );
+    let secret = valid_kv_client
+        .get("/registry/secrets/default/db-pass")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(secret.value, b"super-secret");
+
+    let client_only_peers = BTreeMap::from([(1u64, seed_peer_addr)]);
+    let (client_only_raft, _) = DatastoreEngine::open(
+        DatastoreConfig::new(tmp.path().join("client-only-raft"))
+            .with_cluster(100, "127.0.0.1:0".parse().unwrap(), client_only_peers)
+            .with_dynamic_join(true),
+    )
+    .unwrap();
+    let _ = connect_quic_peer(
+        1,
+        seed_peer_addr,
+        Some(seed_pki.join("datastore-client.crt")),
+        Some(seed_pki.join("datastore-client.key")),
+        client_only_raft.clone(),
+    )
+    .await;
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    assert!(client_only_raft.raft().leader_id().await.is_none());
+}

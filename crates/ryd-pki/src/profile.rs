@@ -148,7 +148,10 @@ pub fn profile(component: Component) -> CertificateParams {
                 KeyUsagePurpose::DigitalSignature,
                 KeyUsagePurpose::KeyEncipherment,
             ];
-            params.extended_key_usages = vec![ExtendedKeyUsagePurpose::ServerAuth];
+            params.extended_key_usages = vec![
+                ExtendedKeyUsagePurpose::ServerAuth,
+                ExtendedKeyUsagePurpose::ClientAuth,
+            ];
             params
                 .distinguished_name
                 .push(rcgen::DnType::OrganizationName, "ryd");
