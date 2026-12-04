@@ -143,16 +143,29 @@ pub fn ensure_ipv6_forward_in_root(root: &Path) -> Result<(), NetworkError> {
     ensure_sysctl_value(root, IPV6_FORWARD_SYSCTL_REL_PATH, "1")
 }
 
-/// Allows DNAT toward `127.0.0.0/8` on the host.
+/// Returns `true` if `name` is an internal pod/CNI interface that requires
+/// `route_localnet=1` to permit DNAT from pod traffic to the loopback apiserver.
+///
+/// External interfaces (`eth0`, `ens*`, etc.), `all`, and `default` must never
+/// have `route_localnet=1` enabled (CVE-2020-8558).
+fn is_pod_route_localnet_interface(name: &str) -> bool {
+    name == crate::cni::DEFAULT_BRIDGE_NAME || name.starts_with("veth")
+}
+
+/// Allows DNAT toward `127.0.0.0/8` on internal pod/CNI interfaces.
 ///
 /// The apiserver listens on loopback. Pod traffic to the `kubernetes` Service is
 /// rewritten to that address, and the kernel drops those packets unless
-/// `route_localnet` is set on the arriving interface.
+/// `route_localnet` is set on the arriving pod/bridge interface.
 pub fn ensure_route_localnet() -> Result<(), NetworkError> {
     ensure_route_localnet_in_root(Path::new("/proc/sys"))
 }
 
-/// Sets `route_localnet=1` for `all` and every interface present under `root`.
+/// Sets `route_localnet=1` only for internal CNI/pod interfaces (`cni0`, `veth*`)
+/// present under `root`.
+///
+/// External interfaces (`eth0`, `ens*`, etc.), `all`, and `default` are left
+/// untouched so loopback-only services cannot be reached from external L2 networks.
 pub fn ensure_route_localnet_in_root(root: &Path) -> Result<(), NetworkError> {
     let conf = root.join("net/ipv4/conf");
     if let Ok(entries) = fs::read_dir(&conf) {
@@ -160,14 +173,17 @@ pub fn ensure_route_localnet_in_root(root: &Path) -> Result<(), NetworkError> {
             let Ok(name) = entry.file_name().into_string() else {
                 continue;
             };
-            if !entry.path().join("route_localnet").exists() && name != "all" {
+            if !is_pod_route_localnet_interface(&name) {
+                continue;
+            }
+            if !entry.path().join("route_localnet").exists() {
                 continue;
             }
             let rel = format!("net/ipv4/conf/{name}/route_localnet");
             ensure_sysctl_value(root, &rel, "1")?;
         }
     }
-    ensure_sysctl_value(root, "net/ipv4/conf/all/route_localnet", "1")
+    Ok(())
 }
 
 #[cfg(test)]
@@ -194,19 +210,27 @@ mod tests {
     }
 
     #[test]
-    fn route_localnet_is_enabled_for_all_and_existing_interfaces() {
+    fn route_localnet_is_enabled_only_for_pod_interfaces_not_external_or_all() {
         let dir = tempdir().expect("tempdir");
         let all = dir.path().join("net/ipv4/conf/all/route_localnet");
+        let default = dir.path().join("net/ipv4/conf/default/route_localnet");
+        let eth0 = dir.path().join("net/ipv4/conf/eth0/route_localnet");
+        let ens3 = dir.path().join("net/ipv4/conf/ens3/route_localnet");
         let cni0 = dir.path().join("net/ipv4/conf/cni0/route_localnet");
-        fs::create_dir_all(all.parent().unwrap()).unwrap();
-        fs::create_dir_all(cni0.parent().unwrap()).unwrap();
-        fs::write(&all, b"0\n").unwrap();
-        fs::write(&cni0, b"0\n").unwrap();
+        let veth0 = dir.path().join("net/ipv4/conf/veth0abc/route_localnet");
+        for path in [&all, &default, &eth0, &ens3, &cni0, &veth0] {
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, b"0\n").unwrap();
+        }
 
         ensure_route_localnet_in_root(dir.path()).unwrap();
 
-        assert_eq!(fs::read_to_string(&all).unwrap().trim(), "1");
         assert_eq!(fs::read_to_string(&cni0).unwrap().trim(), "1");
+        assert_eq!(fs::read_to_string(&veth0).unwrap().trim(), "1");
+        assert_eq!(fs::read_to_string(&all).unwrap().trim(), "0");
+        assert_eq!(fs::read_to_string(&default).unwrap().trim(), "0");
+        assert_eq!(fs::read_to_string(&eth0).unwrap().trim(), "0");
+        assert_eq!(fs::read_to_string(&ens3).unwrap().trim(), "0");
     }
 
     #[test]

@@ -2,10 +2,11 @@ use std::fs;
 use tempfile::tempdir;
 
 use ryd_network::{
-    CommandExecutor, CommandOutput, DEFAULT_NFT_MASQ_TABLE, DEFAULT_POD_CIDR, EgressDecision,
-    MASQUERADE_COMMENT, MasqueradeBackend, MockCommandExecutor,
-    clean_pod_masquerade_with_backend_and_executor, detect_backend, disable_ipv6_sysctls_in_root,
-    ensure_ip_forward_in_root, ensure_pod_masquerade_with_backend_and_executor,
+    CommandExecutor, CommandOutput, DEFAULT_NFT_FILTER_TABLE, DEFAULT_NFT_MASQ_TABLE,
+    DEFAULT_POD_CIDR, EgressDecision, LOOPBACK_CIDR, MARTIAN_DROP_COMMENT, MASQUERADE_COMMENT,
+    MasqueradeBackend, MockCommandExecutor, clean_pod_masquerade_with_backend_and_executor,
+    detect_backend, disable_ipv6_sysctls_in_root, ensure_ip_forward_in_root,
+    ensure_martian_drop_with_backend_and_executor, ensure_pod_masquerade_with_backend_and_executor,
     evaluate_egress_traffic, ipv4_in_cidr, prepare_node_network,
 };
 
@@ -359,4 +360,104 @@ fn test_nftables_idempotency_detects_cidr_change() {
 
     let rules = executor.nft_rules.lock().unwrap();
     assert!(rules.iter().any(|r| r.contains("10.43.0.0/16")));
+}
+
+#[test]
+fn test_martian_drop_installed_and_route_localnet_not_enabled_on_external_interfaces() {
+    let dir = tempdir().expect("tempdir");
+    // `prepare_node_network` passes `sysctl_root` directly to `sysctl::*_in_root`, while
+    // `detect_backend` checks `<sysctl_root>/proc/net/ip_tables_names`.
+    fs::create_dir_all(dir.path().join("net/ipv4")).expect("create sysctl dir");
+    fs::write(dir.path().join("net/ipv4/ip_forward"), b"1\n").expect("write ip_forward");
+
+    for iface in ["all", "default", "eth0", "ens5", "cni0", "veth1234"] {
+        let path = dir
+            .path()
+            .join(format!("net/ipv4/conf/{iface}/route_localnet"));
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, b"0\n").unwrap();
+    }
+
+    // 1. iptables host via prepare_node_network
+    fs::create_dir_all(dir.path().join("proc/net")).expect("proc net");
+    fs::write(
+        dir.path().join("proc/net/ip_tables_names"),
+        b"nat\nfilter\n",
+    )
+    .expect("ip_tables_names");
+
+    let ip_executor = MockCommandExecutor::new_iptables_host();
+    prepare_node_network(Some("10.42.0.0/16"), false, Some(dir.path()), &ip_executor)
+        .expect("prepare iptables node network");
+
+    // route_localnet must ONLY be enabled on internal pod/CNI interfaces (cni0, veth*),
+    // NEVER on external interfaces (eth0, ens5) or global all/default.
+    assert_eq!(
+        fs::read_to_string(dir.path().join("net/ipv4/conf/cni0/route_localnet"))
+            .unwrap()
+            .trim(),
+        "1"
+    );
+    assert_eq!(
+        fs::read_to_string(dir.path().join("net/ipv4/conf/veth1234/route_localnet"))
+            .unwrap()
+            .trim(),
+        "1"
+    );
+    for forbidden in ["all", "default", "eth0", "ens5"] {
+        assert_eq!(
+            fs::read_to_string(
+                dir.path()
+                    .join(format!("net/ipv4/conf/{forbidden}/route_localnet"))
+            )
+            .unwrap()
+            .trim(),
+            "0",
+            "route_localnet must remain 0 on {forbidden}"
+        );
+    }
+
+    // Martian-drop rules for 127.0.0.0/8 on non-lo interfaces must be installed & idempotent.
+    assert!(ip_executor.has_iptables_martian_drop_rules());
+    assert_eq!(ip_executor.iptables_martian_drop_rule_count(), 2);
+    ensure_martian_drop_with_backend_and_executor(MasqueradeBackend::IpTables, &ip_executor)
+        .expect("idempotent iptables martian drop");
+    assert_eq!(ip_executor.iptables_martian_drop_rule_count(), 2);
+
+    let ip_logs = ip_executor.command_log.lock().unwrap();
+    assert!(ip_logs.iter().any(|cmd| {
+        cmd.contains("-t filter -I INPUT 1")
+            && cmd.contains("! -i lo")
+            && cmd.contains(&format!("-d {LOOPBACK_CIDR}"))
+            && cmd.contains("-m conntrack ! --ctstate DNAT")
+            && cmd.contains(MARTIAN_DROP_COMMENT)
+            && cmd.contains("-j DROP")
+    }));
+    drop(ip_logs);
+
+    // 2. nftables host
+    let nft_executor = MockCommandExecutor::new_nftables_host();
+    ensure_martian_drop_with_backend_and_executor(MasqueradeBackend::Nftables, &nft_executor)
+        .expect("install nftables martian drop");
+    assert!(nft_executor.has_nft_martian_drop_rules());
+    assert_eq!(nft_executor.nft_martian_drop_rule_count(), 2);
+
+    // Idempotent on repeated calls
+    ensure_martian_drop_with_backend_and_executor(MasqueradeBackend::Nftables, &nft_executor)
+        .expect("idempotent nftables martian drop");
+    assert_eq!(nft_executor.nft_martian_drop_rule_count(), 2);
+
+    let nft_logs = nft_executor.command_log.lock().unwrap();
+    assert!(
+        nft_logs
+            .iter()
+            .any(|cmd| cmd.contains(&format!("add table ip {DEFAULT_NFT_FILTER_TABLE}")))
+    );
+    assert!(nft_logs.iter().any(|cmd| {
+        cmd.contains(&format!("add rule ip {DEFAULT_NFT_FILTER_TABLE} input"))
+            && cmd.contains("iifname != \"lo\"")
+            && cmd.contains(&format!("ip daddr {LOOPBACK_CIDR}"))
+            && cmd.contains("ct status != dnat")
+            && cmd.contains("drop")
+    }));
 }

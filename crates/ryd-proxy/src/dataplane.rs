@@ -245,8 +245,13 @@ impl IptablesDataplane {
         rules: &[IptablesRule],
         executor: &dyn CommandExecutor,
     ) -> Result<(), ProxyError> {
-        // Pod traffic DNATed to the loopback apiserver is otherwise dropped.
+        // Pod traffic DNATed to the loopback apiserver is otherwise dropped; only enable
+        // route_localnet on internal pod interfaces and ensure martian drops on non-lo.
         let _ = ryd_network::ensure_route_localnet();
+        let _ = ryd_network::ensure_martian_drop_with_backend_and_executor(
+            ryd_network::MasqueradeBackend::IpTables,
+            executor,
+        );
 
         // Probe packet filter availability first
         let probe = executor
@@ -933,6 +938,14 @@ impl NftablesDataplane {
         rules: &[NftablesRule],
         executor: &dyn CommandExecutor,
     ) -> Result<(), ProxyError> {
+        // Pod traffic DNATed to the loopback apiserver is otherwise dropped; only enable
+        // route_localnet on internal pod interfaces and ensure martian drops on non-lo.
+        let _ = ryd_network::ensure_route_localnet();
+        let _ = ryd_network::ensure_martian_drop_with_backend_and_executor(
+            ryd_network::MasqueradeBackend::Nftables,
+            executor,
+        );
+
         // Probe packet filter availability first
         let probe = executor.run("nft", &["list", "tables"]).map_err(|e| {
             ProxyError::CommandExecutionFailed {

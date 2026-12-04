@@ -6,8 +6,8 @@ use std::sync::Arc;
 use ryd_network::{CommandExecutor, DEFAULT_POD_CIDR, MASQUERADE_COMMENT, MockCommandExecutor};
 use ryd_proxy::{
     DataplaneProber, DataplaneReconciler, EndpointItem, EndpointPort, EndpointSliceDefinition,
-    FirewallSnapshot, KubeProxyOptions, Protocol, ProxyMode, ProxyService, ServiceDefinition,
-    ServicePort, ServiceType,
+    FirewallSnapshot, IptablesDataplane, KubeProxyOptions, NftablesDataplane, Protocol, ProxyMode,
+    ProxyService, ServiceDefinition, ServicePort, ServiceRoutingTable, ServiceType,
 };
 use tempfile::TempDir;
 
@@ -536,4 +536,19 @@ async fn test_repeated_backend_churn_and_scaling_reconciliation() {
     }
 
     service.stop();
+}
+
+#[test]
+fn test_dataplane_apply_rules_installs_loopback_martian_drop_rules() {
+    let table = ServiceRoutingTable::new();
+
+    let ip_mock = MockCommandExecutor::new_iptables_host();
+    let ip_rules = IptablesDataplane::generate_rules(&table);
+    IptablesDataplane::apply_rules(&ip_rules, &ip_mock).expect("apply iptables rules");
+    assert!(ip_mock.has_iptables_martian_drop_rules());
+
+    let nft_mock = MockCommandExecutor::new_nftables_host();
+    let nft_rules = NftablesDataplane::generate_rules(&table);
+    NftablesDataplane::apply_rules(&nft_rules, &nft_mock).expect("apply nftables rules");
+    assert!(nft_mock.has_nft_martian_drop_rules());
 }
