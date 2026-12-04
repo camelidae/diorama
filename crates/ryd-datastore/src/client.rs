@@ -277,7 +277,12 @@ impl DatastoreClient {
                 DatastoreEngine::BOOTSTRAP_REVOKED_PREFIX,
                 rec.token_id
             );
-            if self.get(&revoked_key).await?.is_none() {
+            let consumed_key = format!(
+                "{}{}",
+                DatastoreEngine::BOOTSTRAP_CONSUMED_PREFIX,
+                rec.token_id
+            );
+            if self.get(&revoked_key).await?.is_none() && self.get(&consumed_key).await?.is_none() {
                 records.push(rec);
             }
         }

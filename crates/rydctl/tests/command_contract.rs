@@ -1273,3 +1273,74 @@ fn token_create_list_and_invalidate_lifecycle() {
         "token should be removed after invalidate: {list_after_str}"
     );
 }
+
+#[test]
+fn token_create_defaults_to_finite_expiry_and_rejects_zero() {
+    let root = tempfile::tempdir().unwrap();
+    let pki_dir = root.path().join("pki");
+    ryd_pki::cluster::ClusterPki::new(ryd_pki::cluster::ClusterPkiConfig::new(
+        pki_dir,
+        "controller-1".to_string(),
+        "127.0.0.1".parse().unwrap(),
+    ))
+    .reconcile()
+    .unwrap();
+
+    let mut inputs = TestInputs::default();
+    let mut create_out = Vec::new();
+    let mut create_err = Vec::new();
+    let code = execute(
+        &args(&["token", "create", "--path", root.path().to_str().unwrap()]),
+        &BTreeMap::new(),
+        "v1.3.0",
+        &mut inputs,
+        &mut create_out,
+        &mut create_err,
+    )
+    .unwrap();
+    assert_eq!(code, 0, "stderr: {}", String::from_utf8_lossy(&create_err));
+    let encoded_token = String::from_utf8(create_out).unwrap();
+    let decoded = ryd_pki::token::JoinToken::decode(encoded_token.trim()).unwrap();
+    assert!(
+        decoded.expires_at.is_some(),
+        "default token must have a finite expiry"
+    );
+    assert!(
+        !decoded.token_secret.is_empty(),
+        "default token must embed a high-entropy secret"
+    );
+
+    let mut list_out = Vec::new();
+    let list_code = execute(
+        &args(&["token", "list", "--path", root.path().to_str().unwrap()]),
+        &BTreeMap::new(),
+        "v1.3.0",
+        &mut inputs,
+        &mut list_out,
+        &mut Vec::new(),
+    )
+    .unwrap();
+    assert_eq!(list_code, 0);
+    let list_str = String::from_utf8(list_out).unwrap();
+    assert!(
+        !list_str.contains("never"),
+        "default token must not list expiry as never: {list_str}"
+    );
+
+    assert!(
+        parse_command(
+            &args(&["token", "create", "--expiry", "0"]),
+            &BTreeMap::new(),
+        )
+        .is_err(),
+        "--expiry 0 must be rejected"
+    );
+    assert!(
+        parse_command(
+            &args(&["token", "create", "--expiry", "0s"]),
+            &BTreeMap::new(),
+        )
+        .is_err(),
+        "--expiry 0s must be rejected"
+    );
+}

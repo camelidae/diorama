@@ -247,13 +247,12 @@ async fn test_k0s_style_controller_and_worker_join_over_quic() {
 
     let ctrl2_pki = tmp.path().join("ctrl2-pki");
     ClusterPki::install_controller_join_material(&ctrl2_pki, &ctrl_material).unwrap();
-    ClusterPki::new(ClusterPkiConfig::new(
-        ctrl2_pki.clone(),
-        "controller-2".to_string(),
-        localhost,
-    ))
-    .reconcile()
-    .unwrap();
+    for ca_key in ["ca.key", "request-header-ca.key", "datastore-ca.key"] {
+        assert!(
+            !ctrl2_pki.join(ca_key).exists(),
+            "joined controller must not receive {ca_key}"
+        );
+    }
 
     let ctrl2_cfg = DatastoreConfig::new(tmp.path().join("ctrl2-db"))
         .with_client_tls(
@@ -666,4 +665,109 @@ async fn test_peer_quic_listener_rejects_untrusted_ca_and_enforces_raft_eku() {
     .await;
     tokio::time::sleep(Duration::from_millis(150)).await;
     assert!(client_only_raft.raft().leader_id().await.is_none());
+}
+
+#[tokio::test]
+async fn test_consumed_bootstrap_token_is_rejected_on_reuse() {
+    use ryd_datastore::request_cluster_join;
+    use ryd_pki::token::{JoinRequest, JoinResponse, JoinRole, JoinToken};
+
+    let tmp = tempdir().unwrap();
+    let localhost: IpAddr = "127.0.0.1".parse().unwrap();
+    let (seed_pki, seed_engine, seed_peer_addr) = start_seed_controller(tmp.path()).await;
+
+    let tok = JoinToken::create_from_pki_dir(
+        &seed_pki,
+        JoinRole::Worker,
+        "https://127.0.0.1:6443".into(),
+        seed_peer_addr,
+        None,
+    )
+    .unwrap();
+    assert!(tok.expires_at.is_some());
+    seed_engine.register_bootstrap_token(&tok).await.unwrap();
+
+    // First join consumes the one-time token.
+    let first = request_cluster_join(
+        seed_peer_addr,
+        &JoinRequest {
+            token: tok.clone(),
+            node_name: "worker-once".to_string(),
+            node_ip: localhost,
+            listen_peer_addr: None,
+        },
+    )
+    .await
+    .unwrap();
+    assert!(
+        matches!(first, JoinResponse::Worker(_)),
+        "expected first join to succeed, got {first:?}"
+    );
+    assert!(
+        seed_engine
+            .list_bootstrap_tokens()
+            .await
+            .unwrap()
+            .is_empty(),
+        "consumed token should no longer appear in active token list"
+    );
+
+    // Reusing the same token must be rejected.
+    let second = request_cluster_join(
+        seed_peer_addr,
+        &JoinRequest {
+            token: tok,
+            node_name: "worker-replay".to_string(),
+            node_ip: localhost,
+            listen_peer_addr: None,
+        },
+    )
+    .await
+    .unwrap();
+    assert!(
+        matches!(second, JoinResponse::Rejected(ref msg) if msg.contains("consumed")),
+        "expected consumed rejection on token reuse, got {second:?}"
+    );
+}
+
+#[tokio::test]
+async fn test_join_client_verifies_server_cert_against_ca() {
+    use ryd_datastore::request_cluster_join;
+    use ryd_pki::token::{JoinRequest, JoinRole, JoinToken};
+
+    let tmp = tempdir().unwrap();
+    let localhost: IpAddr = "127.0.0.1".parse().unwrap();
+
+    // Start a legitimate seed controller and mint a token pinned to its CA.
+    let (seed_pki, _seed_engine, seed_peer_addr) =
+        start_seed_controller(&tmp.path().join("seed")).await;
+    let tok = JoinToken::create_from_pki_dir(
+        &seed_pki,
+        JoinRole::Worker,
+        "https://127.0.0.1:6443".into(),
+        seed_peer_addr,
+        Some(3600),
+    )
+    .unwrap();
+
+    // Start a rogue server with a completely separate CA.
+    let (_rogue_pki, _rogue_engine, rogue_peer_addr) =
+        start_seed_controller(&tmp.path().join("rogue")).await;
+
+    // Connecting to the rogue server with the seed-pinned token must fail TLS CA verification.
+    let err = request_cluster_join(
+        rogue_peer_addr,
+        &JoinRequest {
+            token: tok,
+            node_name: "worker-mitm".to_string(),
+            node_ip: localhost,
+            listen_peer_addr: None,
+        },
+    )
+    .await
+    .expect_err("join client must reject server cert signed by untrusted CA");
+    assert!(
+        matches!(err, ryd_datastore::DatastoreError::Fatal(_)),
+        "expected TLS handshake Fatal error, got {err:?}"
+    );
 }

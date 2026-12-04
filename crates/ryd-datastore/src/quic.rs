@@ -96,6 +96,25 @@ impl VerifiedPeerIdentity {
     }
 }
 
+struct DatastoreJoinCaHook {
+    ca_certs: Vec<X509>,
+}
+
+impl ConnectionHook for DatastoreJoinCaHook {
+    fn create_custom_ssl_context_builder(
+        &self,
+        _settings: TlsCertificatePaths<'_>,
+    ) -> Option<SslContextBuilder> {
+        let mut builder = SslContextBuilder::new(SslMethod::tls()).ok()?;
+        let store = builder.cert_store_mut();
+        for cert in &self.ca_certs {
+            store.add_cert(cert.clone()).ok()?;
+        }
+        builder.set_verify(SslVerifyMode::PEER);
+        Some(builder)
+    }
+}
+
 struct DatastoreMtlsHook {
     ca_file: PathBuf,
     is_server: bool,
@@ -787,7 +806,10 @@ async fn evaluate_join_request(
     if let Err(err) = req.token.verify(Some(&ca_cert_pem), now_secs) {
         return JoinResponse::Rejected(format!("join token verification failed: {err}"));
     }
-    if let Err(reason) = engine.verify_bootstrap_token(&req.token, now_secs).await {
+    if let Err(reason) = engine
+        .verify_and_consume_bootstrap_token(&req.token, now_secs)
+        .await
+    {
         return JoinResponse::Rejected(reason);
     }
 
@@ -800,7 +822,13 @@ async fn evaluate_join_request(
                 .raft()
                 .allocate_peer_id(local_addr, &engine.config().peers, joiner_peer_addr)
                 .await;
-            match ClusterPki::export_controller_join_material(pki_dir, assigned_id, peers) {
+            match ClusterPki::export_controller_join_material(
+                pki_dir,
+                assigned_id,
+                peers,
+                &req.node_name,
+                req.node_ip,
+            ) {
                 Ok(material) => JoinResponse::Controller(Box::new(material)),
                 Err(err) => {
                     JoinResponse::Rejected(format!("failed to export controller PKI: {err}"))
@@ -826,15 +854,36 @@ async fn evaluate_join_request(
 }
 
 /// Sends a k0s-style node join request to the seed controller over `tokio-quiche` HTTP/3.
+/// Verifies the seed controller's TLS certificate against the CA pinned in `request.token`.
 pub async fn request_cluster_join(
     peer_addr: SocketAddr,
     request: &JoinRequest,
 ) -> Result<JoinResponse, DatastoreError> {
+    let ca_certs =
+        X509::stack_from_pem(request.token.datastore_ca_cert_pem.as_bytes()).map_err(|err| {
+            DatastoreError::AuthenticationConfig(format!(
+                "invalid datastore CA in join token: {err}"
+            ))
+        })?;
+    if ca_certs.is_empty() {
+        return Err(DatastoreError::AuthenticationConfig(
+            "join token missing datastore CA certificate".into(),
+        ));
+    }
+
     let udp = UdpSocket::bind(client_bind_addr(peer_addr)).await?;
     udp.connect(peer_addr).await?;
     let socket = Socket::try_from(udp)?;
 
-    let params = ConnectionParams::new_client(client_quic_settings(false), None, Hooks::default());
+    let tls_cert = Some(TlsCertificatePaths {
+        cert: "",
+        private_key: "",
+        kind: CertificateKind::X509,
+    });
+    let hooks = Hooks {
+        connection_hook: Some(Arc::new(DatastoreJoinCaHook { ca_certs })),
+    };
+    let params = ConnectionParams::new_client(client_quic_settings(true), tls_cert, hooks);
     let (driver, mut controller) = ClientH3Driver::new(Http3Settings::default());
     let quic_conn =
         tokio_quiche::quic::connect_with_config(socket, Some("localhost"), &params, driver)

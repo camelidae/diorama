@@ -57,6 +57,10 @@ impl ClusterPki {
         // 1. CAs
         let ca_crt = dir.join("ca.crt");
         let ca_key = dir.join("ca.key");
+        // Joined controllers do not hold CA private keys; preserve existing cluster PKI.
+        if ca_crt.exists() && !ca_key.exists() {
+            return Ok(report);
+        }
         ensure_ca(&ca_crt, &ca_key, "kubernetes-ca")?;
 
         let req_ca_crt = dir.join("request-header-ca.crt");
@@ -340,32 +344,94 @@ impl ClusterPki {
         }
         Ok(hex)
     }
+}
 
-    /// Exports shared CA and service-account signing keys for a joining `controller` node.
+const CONTROLLER_CREDENTIAL_FILES: &[(&str, u32)] = &[
+    ("kube-apiserver.crt", 0o644),
+    ("kube-apiserver.key", 0o600),
+    ("kubelet.crt", 0o644),
+    ("kubelet.key", 0o600),
+    ("kubelet.kubeconfig", 0o600),
+    ("kube-controller-manager.crt", 0o644),
+    ("kube-controller-manager.key", 0o600),
+    ("kube-controller-manager.kubeconfig", 0o600),
+    ("kube-proxy.crt", 0o644),
+    ("kube-proxy.key", 0o600),
+    ("kube-proxy.kubeconfig", 0o600),
+    ("admin.crt", 0o644),
+    ("admin.key", 0o600),
+    ("admin.kubeconfig", 0o600),
+    ("webhook.crt", 0o644),
+    ("webhook.key", 0o600),
+    ("request-header-client.crt", 0o644),
+    ("request-header-client.key", 0o600),
+    ("d2k-server.crt", 0o644),
+    ("d2k-server.key", 0o600),
+    ("d2k-client.crt", 0o644),
+    ("d2k-client.key", 0o600),
+    ("datastore-server.crt", 0o644),
+    ("datastore-server.key", 0o600),
+    ("datastore-client.crt", 0o644),
+    ("datastore-client.key", 0o600),
+];
+
+impl ClusterPki {
+    /// Issues node-scoped leaf certificates, public CA certificates, and the shared
+    /// service-account signing key for a joining `controller` node without exporting any
+    /// CA private keys (`ca.key`, `request-header-ca.key`, `datastore-ca.key`).
     pub fn export_controller_join_material(
-        pki_dir: &Path,
+        seed_pki_dir: &Path,
         assigned_node_id: u64,
         peers: std::collections::BTreeMap<u64, std::net::SocketAddr>,
+        controller_node_name: &str,
+        controller_node_ip: IpAddr,
     ) -> Result<crate::token::ControllerJoinMaterial, PkiError> {
+        let scratch = tempfile::tempdir()?;
+        for file in [
+            "ca.crt",
+            "ca.key",
+            "request-header-ca.crt",
+            "request-header-ca.key",
+            "datastore-ca.crt",
+            "datastore-ca.key",
+            "service-account.key",
+        ] {
+            std::fs::copy(seed_pki_dir.join(file), scratch.path().join(file))?;
+        }
+        let controller_pki = ClusterPki::new(ClusterPkiConfig::new(
+            scratch.path().to_path_buf(),
+            controller_node_name.to_string(),
+            controller_node_ip,
+        ));
+        controller_pki.reconcile()?;
+
+        let mut node_credentials = std::collections::BTreeMap::new();
+        for (name, _) in CONTROLLER_CREDENTIAL_FILES {
+            node_credentials.insert(
+                (*name).to_string(),
+                std::fs::read_to_string(scratch.path().join(name))?,
+            );
+        }
+
         Ok(crate::token::ControllerJoinMaterial {
             assigned_node_id,
             peers,
-            ca_cert_pem: std::fs::read_to_string(pki_dir.join("ca.crt"))?,
-            ca_key_pem: std::fs::read_to_string(pki_dir.join("ca.key"))?,
+            ca_cert_pem: std::fs::read_to_string(scratch.path().join("ca.crt"))?,
             request_header_ca_cert_pem: std::fs::read_to_string(
-                pki_dir.join("request-header-ca.crt"),
+                scratch.path().join("request-header-ca.crt"),
             )?,
-            request_header_ca_key_pem: std::fs::read_to_string(
-                pki_dir.join("request-header-ca.key"),
+            datastore_ca_cert_pem: std::fs::read_to_string(
+                scratch.path().join("datastore-ca.crt"),
             )?,
-            datastore_ca_cert_pem: std::fs::read_to_string(pki_dir.join("datastore-ca.crt"))?,
-            datastore_ca_key_pem: std::fs::read_to_string(pki_dir.join("datastore-ca.key"))?,
-            service_account_key_pem: std::fs::read_to_string(pki_dir.join("service-account.key"))?,
+            service_account_key_pem: std::fs::read_to_string(
+                scratch.path().join("service-account.key"),
+            )?,
+            node_credentials,
         })
     }
 
-    /// Installs shared CA and service-account keys into `pki_dir` before `reconcile()` runs
-    /// on a joining `controller` node.
+    /// Installs public CA certificates, the service-account key, and seed-signed leaf
+    /// credentials into `pki_dir` on a joining `controller` node.
     pub fn install_controller_join_material(
         pki_dir: &Path,
         material: &crate::token::ControllerJoinMaterial,
@@ -378,19 +444,9 @@ impl ClusterPki {
             0o644,
         )?;
         crate::atomic_write(
-            &pki_dir.join("ca.key"),
-            material.ca_key_pem.as_bytes(),
-            0o600,
-        )?;
-        crate::atomic_write(
             &pki_dir.join("request-header-ca.crt"),
             material.request_header_ca_cert_pem.as_bytes(),
             0o644,
-        )?;
-        crate::atomic_write(
-            &pki_dir.join("request-header-ca.key"),
-            material.request_header_ca_key_pem.as_bytes(),
-            0o600,
         )?;
         crate::atomic_write(
             &pki_dir.join("datastore-ca.crt"),
@@ -398,15 +454,17 @@ impl ClusterPki {
             0o644,
         )?;
         crate::atomic_write(
-            &pki_dir.join("datastore-ca.key"),
-            material.datastore_ca_key_pem.as_bytes(),
-            0o600,
-        )?;
-        crate::atomic_write(
             &pki_dir.join("service-account.key"),
             material.service_account_key_pem.as_bytes(),
             0o600,
         )?;
+        for (name, mode) in CONTROLLER_CREDENTIAL_FILES {
+            let content = material
+                .node_credentials
+                .get(*name)
+                .ok_or(PkiError::InvalidToken)?;
+            crate::atomic_write(&pki_dir.join(name), content.as_bytes(), *mode)?;
+        }
         Ok(())
     }
 
