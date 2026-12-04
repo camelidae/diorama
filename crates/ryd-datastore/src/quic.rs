@@ -1,13 +1,17 @@
 //! Full-duplex HTTP/3 over QUIC transport for `ryd-datastore` powered by `tokio-quiche`.
 
 use std::net::SocketAddr;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 
+use boring::ssl::{SslContextBuilder, SslFiletype, SslMethod, SslVerifyMode};
+use boring::x509::X509;
 use bytes::Bytes;
 use futures_util::{SinkExt, StreamExt};
 use ryd_pki::cluster::ClusterPki;
 use ryd_pki::token::{JoinRequest, JoinResponse, JoinRole};
+use ryd_pki::x509_parser::prelude::*;
 use tokio::net::UdpSocket;
 use tokio::sync::{mpsc, oneshot};
 use tokio_quiche::http3::driver::{
@@ -16,10 +20,13 @@ use tokio_quiche::http3::driver::{
 };
 use tokio_quiche::http3::settings::Http3Settings;
 use tokio_quiche::metrics::DefaultMetrics;
+use tokio_quiche::quic::{ConnectionHook, HandshakeInfo, QuicheConnection};
 use tokio_quiche::quiche::h3::{Header, NameValue};
 use tokio_quiche::settings::{CertificateKind, Hooks, QuicSettings, TlsCertificatePaths};
 use tokio_quiche::socket::Socket;
-use tokio_quiche::{ClientH3Driver, ConnectionParams, ServerH3Driver, listen};
+use tokio_quiche::{
+    ApplicationOverQuic, ClientH3Driver, ConnectionParams, QuicResult, ServerH3Driver, listen,
+};
 
 use crate::engine::DatastoreEngine;
 use crate::error::DatastoreError;
@@ -33,14 +40,206 @@ const NODE_ID_HEADER: &[u8] = b"x-ryd-node-id";
 const MAX_JOIN_BODY_BYTES: usize = 512 * 1024;
 const MAX_KV_RPC_BYTES: usize = 16 * 1024 * 1024;
 
-fn default_quic_settings() -> QuicSettings {
+fn base_quic_settings(verify_peer: bool) -> QuicSettings {
     let mut settings = QuicSettings::default();
     settings.max_idle_timeout = Some(Duration::from_secs(30));
     settings.max_recv_udp_payload_size = 1400;
     settings.max_send_udp_payload_size = 1400;
     settings.disable_client_ip_validation = true;
-    settings.verify_peer = false;
+    settings.verify_peer = verify_peer;
     settings
+}
+
+fn server_quic_settings() -> QuicSettings {
+    base_quic_settings(true)
+}
+
+fn client_quic_settings(verify_peer: bool) -> QuicSettings {
+    base_quic_settings(verify_peer)
+}
+
+#[derive(Clone, Debug)]
+struct VerifiedPeerIdentity {
+    allow_server_auth: bool,
+    allow_client_auth: bool,
+}
+
+impl VerifiedPeerIdentity {
+    fn from_der(der: &[u8]) -> Result<Self, String> {
+        let (_, cert) =
+            X509Certificate::from_der(der).map_err(|err| format!("invalid peer cert: {err}"))?;
+        if let Ok(Some(bc)) = cert.basic_constraints()
+            && bc.value.ca
+        {
+            return Err("CA certificate cannot be used as peer identity".into());
+        }
+        let (allow_server_auth, allow_client_auth) = match cert.extended_key_usage() {
+            Ok(Some(eku)) => (
+                eku.value.server_auth || eku.value.any,
+                eku.value.client_auth || eku.value.any,
+            ),
+            Ok(None) => (true, true),
+            Err(err) => return Err(format!("invalid peer EKU: {err}")),
+        };
+        Ok(Self {
+            allow_server_auth,
+            allow_client_auth,
+        })
+    }
+
+    fn is_authorized_for_kv(&self) -> bool {
+        self.allow_client_auth
+    }
+
+    fn is_authorized_for_raft(&self) -> bool {
+        self.allow_server_auth && self.allow_client_auth
+    }
+}
+
+struct DatastoreMtlsHook {
+    ca_file: PathBuf,
+    is_server: bool,
+}
+
+impl ConnectionHook for DatastoreMtlsHook {
+    fn create_custom_ssl_context_builder(
+        &self,
+        settings: TlsCertificatePaths<'_>,
+    ) -> Option<SslContextBuilder> {
+        let mut builder = SslContextBuilder::new(SslMethod::tls()).ok()?;
+        builder.set_certificate_chain_file(settings.cert).ok()?;
+        builder
+            .set_private_key_file(settings.private_key, SslFiletype::PEM)
+            .ok()?;
+        builder.set_ca_file(&self.ca_file).ok()?;
+        if self.is_server {
+            let ca_pem = std::fs::read(&self.ca_file).ok()?;
+            let ca_certs = X509::stack_from_pem(&ca_pem).ok()?;
+            for ca_cert in ca_certs {
+                builder.add_client_ca(&ca_cert).ok()?;
+            }
+        }
+        builder.set_verify(SslVerifyMode::PEER);
+        Some(builder)
+    }
+}
+
+struct DatastoreH3App {
+    inner: ServerH3Driver,
+    peer_identity_tx: Option<oneshot::Sender<Option<VerifiedPeerIdentity>>>,
+}
+
+impl ApplicationOverQuic for DatastoreH3App {
+    fn on_conn_established(
+        &mut self,
+        qconn: &mut QuicheConnection,
+        handshake_info: &HandshakeInfo,
+    ) -> QuicResult<()> {
+        let peer_identity = match qconn.peer_cert() {
+            Some(der) => Some(
+                VerifiedPeerIdentity::from_der(der)
+                    .map_err(|err| format!("peer certificate rejected: {err}"))?,
+            ),
+            None => None,
+        };
+        if let Some(tx) = self.peer_identity_tx.take() {
+            let _ = tx.send(peer_identity);
+        }
+        self.inner.on_conn_established(qconn, handshake_info)
+    }
+
+    fn should_act(&self) -> bool {
+        self.inner.should_act()
+    }
+
+    fn wait_for_data(
+        &mut self,
+        qconn: &mut QuicheConnection,
+    ) -> impl std::future::Future<Output = QuicResult<()>> + Send {
+        self.inner.wait_for_data(qconn)
+    }
+
+    fn process_reads(&mut self, qconn: &mut QuicheConnection) -> QuicResult<()> {
+        self.inner.process_reads(qconn)
+    }
+
+    fn process_writes(&mut self, qconn: &mut QuicheConnection) -> QuicResult<()> {
+        self.inner.process_writes(qconn)
+    }
+
+    fn on_conn_close<M: tokio_quiche::metrics::Metrics>(
+        &mut self,
+        qconn: &mut QuicheConnection,
+        metrics: &M,
+        connection_result: &QuicResult<()>,
+    ) {
+        self.inner.on_conn_close(qconn, metrics, connection_result);
+    }
+}
+
+fn resolve_server_ca_file(
+    engine: &DatastoreEngine,
+    cert_file: &Path,
+) -> Result<PathBuf, DatastoreError> {
+    let candidate = engine
+        .config()
+        .ca_file
+        .clone()
+        .or_else(|| cert_file.parent().map(|dir| dir.join("datastore-ca.crt")))
+        .ok_or_else(|| {
+            DatastoreError::AuthenticationConfig(
+                "missing datastore CA file for peer mTLS listener".into(),
+            )
+        })?;
+    validate_ca_file(&candidate)?;
+    Ok(candidate)
+}
+
+fn validate_ca_file(ca_file: &Path) -> Result<(), DatastoreError> {
+    let bytes = std::fs::read(ca_file).map_err(|err| {
+        DatastoreError::AuthenticationConfig(format!(
+            "failed to read datastore CA at {}: {err}",
+            ca_file.display()
+        ))
+    })?;
+    let certs = X509::stack_from_pem(&bytes).map_err(|err| {
+        DatastoreError::AuthenticationConfig(format!(
+            "invalid datastore CA PEM at {}: {err}",
+            ca_file.display()
+        ))
+    })?;
+    if certs.is_empty() {
+        return Err(DatastoreError::AuthenticationConfig(format!(
+            "datastore CA at {} contained no certificates",
+            ca_file.display()
+        )));
+    }
+    Ok(())
+}
+
+fn build_client_hooks(
+    explicit_ca: Option<&Path>,
+    cert_file: Option<&Path>,
+) -> (QuicSettings, Hooks) {
+    let ca_candidate = explicit_ca.map(Path::to_path_buf).or_else(|| {
+        cert_file
+            .and_then(|p| p.parent())
+            .map(|dir| dir.join("datastore-ca.crt"))
+    });
+    if let (Some(ca), Some(_)) = (ca_candidate.as_ref(), cert_file)
+        && validate_ca_file(ca).is_ok()
+    {
+        return (
+            client_quic_settings(true),
+            Hooks {
+                connection_hook: Some(Arc::new(DatastoreMtlsHook {
+                    ca_file: ca.clone(),
+                    is_server: false,
+                })),
+            },
+        );
+    }
+    (client_quic_settings(false), Hooks::default())
 }
 
 fn client_bind_addr(peer_addr: SocketAddr) -> SocketAddr {
@@ -87,6 +286,7 @@ pub(crate) async fn start_quic_server_with_handle(
     };
     let local_addr = udp.local_addr()?;
 
+    let ca_file = resolve_server_ca_file(&engine, &cert_file)?;
     let cert_str = cert_file.to_string_lossy().into_owned();
     let key_str = key_file.to_string_lossy().into_owned();
     let tls_cert = TlsCertificatePaths {
@@ -94,7 +294,13 @@ pub(crate) async fn start_quic_server_with_handle(
         private_key: &key_str,
         kind: CertificateKind::X509,
     };
-    let params = ConnectionParams::new_server(default_quic_settings(), tls_cert, Hooks::default());
+    let hooks = Hooks {
+        connection_hook: Some(Arc::new(DatastoreMtlsHook {
+            ca_file,
+            is_server: true,
+        })),
+    };
+    let params = ConnectionParams::new_server(server_quic_settings(), tls_cert, hooks);
     let mut listeners = listen([udp], params, DefaultMetrics)?;
     let mut accept_stream = listeners.remove(0);
 
@@ -102,11 +308,17 @@ pub(crate) async fn start_quic_server_with_handle(
         let mut connections = tokio::task::JoinSet::new();
         while let Some(Ok(conn)) = accept_stream.next().await {
             let (driver, controller) = ServerH3Driver::new(Http3Settings::default());
-            let quic_conn = conn.start(driver);
+            let (peer_identity_tx, peer_identity_rx) = oneshot::channel();
+            let app = DatastoreH3App {
+                inner: driver,
+                peer_identity_tx: Some(peer_identity_tx),
+            };
+            let quic_conn = conn.start(app);
             connections.spawn(handle_server_connection(
                 engine.clone(),
                 local_addr,
                 controller,
+                peer_identity_rx,
                 quic_conn,
             ));
         }
@@ -119,9 +331,13 @@ async fn handle_server_connection<T: Send + 'static>(
     engine: DatastoreEngine,
     local_addr: SocketAddr,
     mut controller: tokio_quiche::ServerH3Controller,
+    peer_identity_rx: oneshot::Receiver<Option<VerifiedPeerIdentity>>,
     quic_conn: T,
 ) {
     let _keep_alive = quic_conn;
+    let Ok(peer_identity) = peer_identity_rx.await else {
+        return;
+    };
     let mut streams = tokio::task::JoinSet::new();
     while let Some(event) = controller.event_receiver_mut().recv().await {
         if let ServerH3Event::Headers {
@@ -131,15 +347,32 @@ async fn handle_server_connection<T: Send + 'static>(
             streams.spawn(handle_server_stream(
                 engine.clone(),
                 local_addr,
+                peer_identity.clone(),
                 incoming_headers,
             ));
         }
     }
 }
 
+async fn send_error_status(mut send: OutboundFrameSender, status: &[u8], body: &'static [u8]) {
+    if send
+        .send(OutboundFrame::Headers(
+            vec![Header::new(b":status", status)],
+            None,
+        ))
+        .await
+        .is_ok()
+    {
+        let _ = send
+            .send(OutboundFrame::Body(Bytes::from_static(body), true))
+            .await;
+    }
+}
+
 async fn handle_server_stream(
     engine: DatastoreEngine,
     local_addr: SocketAddr,
+    peer_identity: Option<VerifiedPeerIdentity>,
     incoming: IncomingH3Headers,
 ) {
     let IncomingH3Headers {
@@ -158,7 +391,32 @@ async fn handle_server_stream(
         return;
     }
     if path == Some(KV_RPC_PATH) {
+        let Some(identity) = peer_identity.as_ref() else {
+            send_error_status(send, b"401", b"client certificate required").await;
+            return;
+        };
+        if !identity.is_authorized_for_kv() {
+            send_error_status(send, b"403", b"peer certificate not authorized for kv").await;
+            return;
+        }
         handle_kv_rpc_stream(engine, send, recv).await;
+        return;
+    }
+    if path != Some(RAFT_STREAM_PATH) {
+        if peer_identity.is_none() {
+            send_error_status(send, b"401", b"client certificate required").await;
+        } else {
+            send_error_status(send, b"404", b"unknown datastore path").await;
+        }
+        return;
+    }
+
+    let Some(identity) = peer_identity.as_ref() else {
+        send_error_status(send, b"401", b"client certificate required").await;
+        return;
+    };
+    if !identity.is_authorized_for_raft() {
+        send_error_status(send, b"403", b"peer certificate not authorized for raft").await;
         return;
     }
 
@@ -353,7 +611,8 @@ pub async fn execute_remote_kv_rpc(
         _ => None,
     };
 
-    let params = ConnectionParams::new_client(default_quic_settings(), tls_cert, Hooks::default());
+    let (settings, hooks) = build_client_hooks(None, cert_file);
+    let params = ConnectionParams::new_client(settings, tls_cert, hooks);
     let (driver, mut controller) = ClientH3Driver::new(Http3Settings::default());
     let quic_conn =
         tokio_quiche::quic::connect_with_config(socket, Some("localhost"), &params, driver)
@@ -385,7 +644,7 @@ pub async fn execute_remote_kv_rpc(
         .map_err(|_| DatastoreError::Fatal("failed to send H3 kv payload".into()))?;
 
     let _keep_conn = quic_conn;
-    let resp_bytes = read_client_response_body(&mut controller).await;
+    let resp_bytes = read_client_response_body(&mut controller).await?;
     let response: RemoteKvResponse = serde_json::from_slice(&resp_bytes)
         .map_err(|err| DatastoreError::Fatal(format!("invalid H3 kv response: {err}")))?;
     Ok(response)
@@ -426,7 +685,8 @@ async fn run_remote_kv_watch_stream(
         _ => None,
     };
 
-    let params = ConnectionParams::new_client(default_quic_settings(), tls_cert, Hooks::default());
+    let (settings, hooks) = build_client_hooks(None, cert_file.as_deref());
+    let params = ConnectionParams::new_client(settings, tls_cert, hooks);
     let (driver, mut controller) = ClientH3Driver::new(Http3Settings::default());
     let quic_conn =
         tokio_quiche::quic::connect_with_config(socket, Some("localhost"), &params, driver)
@@ -468,10 +728,18 @@ async fn read_watch_stream_events(
 ) {
     while let Some(event) = controller.event_receiver_mut().recv().await {
         if let ClientH3Event::Core(H3Event::IncomingHeaders(IncomingH3Headers {
-            mut recv, ..
+            headers,
+            mut recv,
+            ..
         })) = event
         {
-            pump_watch_body_frames(&mut recv, tx).await;
+            let status_ok = headers
+                .iter()
+                .find(|h| h.name() == b":status")
+                .is_some_and(|h| h.value() == b"200");
+            if status_ok {
+                pump_watch_body_frames(&mut recv, tx).await;
+            }
             break;
         }
     }
@@ -566,7 +834,7 @@ pub async fn request_cluster_join(
     udp.connect(peer_addr).await?;
     let socket = Socket::try_from(udp)?;
 
-    let params = ConnectionParams::new_client(default_quic_settings(), None, Hooks::default());
+    let params = ConnectionParams::new_client(client_quic_settings(false), None, Hooks::default());
     let (driver, mut controller) = ClientH3Driver::new(Http3Settings::default());
     let quic_conn =
         tokio_quiche::quic::connect_with_config(socket, Some("localhost"), &params, driver)
@@ -598,30 +866,47 @@ pub async fn request_cluster_join(
         .map_err(|_| DatastoreError::Fatal("failed to send H3 join payload".into()))?;
 
     let _keep_conn = quic_conn;
-    let resp_bytes = read_client_response_body(&mut controller).await;
+    let resp_bytes = read_client_response_body(&mut controller).await?;
 
     let response: JoinResponse = serde_json::from_slice(&resp_bytes)
         .map_err(|err| DatastoreError::Fatal(format!("invalid H3 join response: {err}")))?;
     Ok(response)
 }
 
-async fn read_client_response_body(controller: &mut tokio_quiche::ClientH3Controller) -> Vec<u8> {
+async fn read_client_response_body(
+    controller: &mut tokio_quiche::ClientH3Controller,
+) -> Result<Vec<u8>, DatastoreError> {
     let mut resp_bytes = Vec::new();
     while let Some(event) = controller.event_receiver_mut().recv().await {
         if let ClientH3Event::Core(H3Event::IncomingHeaders(IncomingH3Headers {
-            mut recv, ..
+            headers,
+            mut recv,
+            ..
         })) = event
         {
+            let status = headers
+                .iter()
+                .find(|h| h.name() == b":status")
+                .and_then(|h| std::str::from_utf8(h.value()).ok())
+                .unwrap_or("");
             while let Some(InboundFrame::Body(chunk, fin)) = recv.recv().await {
                 resp_bytes.extend_from_slice(&chunk);
                 if fin {
                     break;
                 }
             }
-            break;
+            if status != "200" {
+                let reason = String::from_utf8_lossy(&resp_bytes);
+                return Err(DatastoreError::Fatal(format!(
+                    "H3 request rejected with status {status}: {reason}"
+                )));
+            }
+            return Ok(resp_bytes);
         }
     }
-    resp_bytes
+    Err(DatastoreError::Fatal(
+        "H3 connection closed without response headers".into(),
+    ))
 }
 
 pub async fn connect_quic_peer(
@@ -646,7 +931,9 @@ pub async fn connect_quic_peer(
         _ => None,
     };
 
-    let params = ConnectionParams::new_client(default_quic_settings(), tls_cert, Hooks::default());
+    let (settings, hooks) =
+        build_client_hooks(engine.config().ca_file.as_deref(), cert_file.as_deref());
+    let params = ConnectionParams::new_client(settings, tls_cert, hooks);
     let (driver, mut controller) = ClientH3Driver::new(Http3Settings::default());
     let quic_conn =
         tokio_quiche::quic::connect_with_config(socket, Some("localhost"), &params, driver)
@@ -692,10 +979,18 @@ pub async fn connect_quic_peer(
         let _keep_conn = quic_conn;
         while let Some(event) = controller.event_receiver_mut().recv().await {
             if let ClientH3Event::Core(H3Event::IncomingHeaders(IncomingH3Headers {
-                recv, ..
+                headers,
+                recv,
+                ..
             })) = event
             {
-                run_full_duplex_stream(engine, Some(peer_id), send_init, recv).await;
+                let status_ok = headers
+                    .iter()
+                    .find(|h| h.name() == b":status")
+                    .is_some_and(|h| h.value() == b"200");
+                if status_ok {
+                    run_full_duplex_stream(engine, Some(peer_id), send_init, recv).await;
+                }
                 break;
             }
         }

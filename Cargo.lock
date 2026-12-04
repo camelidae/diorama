@@ -3878,6 +3878,7 @@ dependencies = [
 name = "ryd-datastore"
 version = "0.1.0"
 dependencies = [
+ "boring",
  "bytes",
  "futures-util",
  "rustix 1.1.6",
