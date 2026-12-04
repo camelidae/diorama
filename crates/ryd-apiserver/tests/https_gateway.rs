@@ -773,3 +773,54 @@ async fn table_accept_formatting_for_all_supported_resources() {
     stop_handle.stop();
     supervisor.await.unwrap();
 }
+
+#[tokio::test]
+async fn rejects_plaintext_http_on_secure_port() {
+    let dir = TempDir::new().unwrap();
+    let config = setup(&dir);
+    let service = ApiserverService::new(config, storage(&dir));
+    let registration = ApiserverAdapter::registration(
+        "apiserver",
+        service.clone(),
+        Vec::new(),
+        Duration::from_secs(10),
+    );
+    let supervisor = ryd_supervisor::Supervisor::new(vec![registration]).unwrap();
+    let (stop_handle, stop_receiver) = ryd_supervisor::stop_channel();
+    let supervisor = tokio::spawn(async move { supervisor.run(stop_receiver).await });
+
+    let addr = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            if let Some(addr) = service.bound_addr() {
+                return addr;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("listener bound");
+
+    // Plaintext HTTP on the secure listener must be refused without any HTTP response.
+    let mut tcp = TcpStream::connect(addr).await.unwrap();
+    let raw_http = b"GET /version HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n";
+    let _ = tcp.write_all(raw_http).await;
+    let mut buf = Vec::new();
+    let read_res = tokio::time::timeout(Duration::from_secs(5), tcp.read_to_end(&mut buf))
+        .await
+        .expect("plaintext connection closed promptly");
+    match read_res {
+        Ok(0) | Err(_) => {},
+        Ok(_) => panic!(
+            "expected plaintext HTTP connection to be closed without response, got: {}",
+            String::from_utf8_lossy(&buf)
+        ),
+    }
+
+    // TLS requests on the same listener continue to succeed.
+    let pki = dir.path().join("pki");
+    let (status, body) = request(addr, &pki, true, "GET", "/version", "").await;
+    assert_eq!(status, 200, "{body}");
+
+    stop_handle.stop();
+    supervisor.await.unwrap();
+}
