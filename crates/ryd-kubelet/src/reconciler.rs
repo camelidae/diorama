@@ -1923,6 +1923,13 @@ fn is_subpath_only_volume(pod: &Value, vol_name: &str) -> bool {
     mount_count > 0 && mount_count == subpath_count
 }
 
+fn is_always_readonly_volume(vol: &Value) -> bool {
+    vol.get("secret").is_some()
+        || vol.get("configMap").is_some()
+        || vol.get("downwardAPI").is_some()
+        || vol.get("projected").is_some()
+}
+
 fn build_container_mounts(
     container: &Value,
     spec_volumes: &[Value],
@@ -1941,7 +1948,6 @@ fn build_container_mounts(
             let Some(vol_name) = vm.get("name").and_then(Value::as_str) else {
                 continue;
             };
-            let readonly = vm.get("readOnly").and_then(Value::as_bool).unwrap_or(false);
             let sub_path_expr = vm.get("subPathExpr").and_then(Value::as_str).unwrap_or("");
             let resolved_sub_path = if sub_path_expr.is_empty() {
                 vm.get("subPath")
@@ -1959,6 +1965,11 @@ fn build_container_mounts(
             else {
                 continue;
             };
+
+            // Upstream Kubernetes always mounts secret, configMap, downwardAPI, and
+            // projected volumes read-only regardless of volumeMount.readOnly.
+            let readonly = is_always_readonly_volume(vol)
+                || vm.get("readOnly").and_then(Value::as_bool).unwrap_or(false);
 
             if let Some(host_path) =
                 resolve_volume_host_path(root, uid, vol, vol_name, &resolved_sub_path)
@@ -7403,6 +7414,59 @@ mod tests {
             }
         });
         assert!(pod_has_service_account_token(&pod_mounted_sa));
+    }
+
+    #[test]
+    fn projected_credential_and_config_volumes_force_readonly_mounts() {
+        let pod = json!({
+            "metadata": { "name": "ro-pod", "namespace": "default", "uid": "uid-ro" },
+            "spec": {
+                "volumes": [
+                    { "name": "sec", "secret": { "secretName": "s" } },
+                    { "name": "cm", "configMap": { "name": "c" } },
+                    { "name": "dw", "downwardAPI": { "items": [] } },
+                    { "name": "proj", "projected": { "sources": [] } },
+                    { "name": "empty", "emptyDir": {} },
+                    { "name": "host", "hostPath": { "path": "/tmp/host" } }
+                ],
+                "containers": [{
+                    "name": "app",
+                    "image": "busybox:1.36",
+                    "volumeMounts": [
+                        { "name": "sec", "mountPath": "/sec", "readOnly": false },
+                        { "name": "cm", "mountPath": "/cm" },
+                        { "name": "dw", "mountPath": "/dw", "readOnly": false },
+                        { "name": "proj", "mountPath": "/proj" },
+                        { "name": "empty", "mountPath": "/empty" },
+                        { "name": "host", "mountPath": "/host", "readOnly": true }
+                    ]
+                }]
+            }
+        });
+        let spec_volumes = pod["spec"]["volumes"].as_array().unwrap();
+        let container = &pod["spec"]["containers"][0];
+        let mounts = build_container_mounts(
+            container,
+            spec_volumes,
+            Path::new("/var/lib/kubelet"),
+            "uid-ro",
+            &[],
+            &pod,
+        )
+        .unwrap();
+
+        let is_ro = |p: &str| {
+            mounts
+                .iter()
+                .find(|m| m.container_path == p)
+                .map(|m| m.readonly)
+        };
+        assert_eq!(is_ro("/sec"), Some(true));
+        assert_eq!(is_ro("/cm"), Some(true));
+        assert_eq!(is_ro("/dw"), Some(true));
+        assert_eq!(is_ro("/proj"), Some(true));
+        assert_eq!(is_ro("/empty"), Some(false));
+        assert_eq!(is_ro("/host"), Some(true));
     }
 
     #[test]

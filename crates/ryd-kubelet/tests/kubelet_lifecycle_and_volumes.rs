@@ -935,14 +935,22 @@ async fn test_cri_volume_mounts_and_exec_sync_reading() {
     assert!(
         mounts
             .iter()
-            .any(|m| m.container_path == "/etc/config" && !m.readonly)
+            .any(|m| m.container_path == "/etc/config" && m.readonly)
     );
-    assert!(mounts.iter().any(|m| m.container_path == "/var/scratch"));
-    assert!(mounts.iter().any(|m| m.container_path == "/mnt/host"));
     assert!(
         mounts
             .iter()
-            .any(|m| m.container_path == "/var/run/secrets/tokens")
+            .any(|m| m.container_path == "/var/scratch" && !m.readonly)
+    );
+    assert!(
+        mounts
+            .iter()
+            .any(|m| m.container_path == "/mnt/host" && !m.readonly)
+    );
+    assert!(
+        mounts
+            .iter()
+            .any(|m| m.container_path == "/var/run/secrets/tokens" && m.readonly)
     );
 
     // Write file into emptyDir volume directory on host

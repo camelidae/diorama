@@ -883,47 +883,116 @@ pub(crate) fn safe_volume_path(vol_dir: &Path, rel: &str) -> Result<PathBuf, Kub
     Ok(vol_dir.join(clean))
 }
 
+#[cfg(unix)]
+fn open_nofollow(
+    path: &Path,
+    flags: rustix::fs::OFlags,
+    mode: rustix::fs::Mode,
+) -> std::io::Result<std::os::fd::OwnedFd> {
+    use rustix::fs::OFlags;
+    rustix::fs::open(path, flags | OFlags::NOFOLLOW | OFlags::CLOEXEC, mode)
+        .map_err(std::io::Error::from)
+}
+
+#[cfg(unix)]
+fn open_volume_file_for_write(path: &Path) -> std::io::Result<std::fs::File> {
+    use rustix::fs::{FileType, Mode, OFlags, fchmod, fstat};
+    let flags = OFlags::WRONLY | OFlags::CREATE | OFlags::TRUNC | OFlags::NONBLOCK;
+    let create_mode = Mode::from_raw_mode(0o644);
+    match open_nofollow(path, flags, create_mode) {
+        Ok(fd) => {
+            let stat = fstat(&fd).map_err(std::io::Error::from)?;
+            if FileType::from_raw_mode(stat.st_mode) != FileType::RegularFile {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    "volume file target is not a regular file",
+                ));
+            }
+            Ok(std::fs::File::from(fd))
+        },
+        Err(err) if err.kind() == std::io::ErrorKind::PermissionDenied => {
+            // Existing regular file may be read-only (e.g. 0400 from a previous sync pass).
+            // Open with O_RDONLY | O_NOFOLLOW, verify regular file, chmod via fd, and reopen.
+            let readonly_fd =
+                open_nofollow(path, OFlags::RDONLY | OFlags::NONBLOCK, Mode::empty())?;
+            let stat = fstat(&readonly_fd).map_err(std::io::Error::from)?;
+            if FileType::from_raw_mode(stat.st_mode) != FileType::RegularFile {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    "volume file target is not a regular file",
+                ));
+            }
+            fchmod(&readonly_fd, Mode::from_raw_mode(0o700)).map_err(std::io::Error::from)?;
+            drop(readonly_fd);
+            let writable_fd = open_nofollow(
+                path,
+                OFlags::WRONLY | OFlags::TRUNC | OFlags::NONBLOCK,
+                Mode::empty(),
+            )?;
+            Ok(std::fs::File::from(writable_fd))
+        },
+        Err(err) => Err(err),
+    }
+}
+
+#[cfg(not(unix))]
+fn open_volume_file_for_write(path: &Path) -> std::io::Result<std::fs::File> {
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .open(path)
+}
+
 pub(crate) fn write_volume_file(path: &Path, content: &[u8]) -> std::io::Result<()> {
     if let Some(parent) = path.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
-    // If the file already exists on disk and is read-only (e.g. 0400 from a previous sync pass),
-    // opening it for writing with fs::write fails with PermissionDenied.
-    // Temporarily setting writable permissions ensures re-syncing succeeds.
-    // In addition, regular files are truncated and overwritten in-place rather than unlinked
-    // so that existing open file descriptors and subpath mounts stay valid.
+    // Remove symlinks or directories before opening so we never follow a symlink
+    // or fail with EISDIR; regular files are truncated and overwritten in-place
+    // so existing open file descriptors and subpath mounts stay valid.
     if let Ok(meta) = std::fs::symlink_metadata(path) {
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700));
-        }
         if meta.file_type().is_symlink() {
             let _ = std::fs::remove_file(path);
         } else if meta.is_dir() {
             let _ = std::fs::remove_dir_all(path);
         }
     }
-    let mut file = std::fs::OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .open(path)?;
+    let mut file = open_volume_file_for_write(path)?;
     file.write_all(content)?;
     file.flush()
 }
 
-/// Applies a Kubernetes file `mode` (decimal, e.g. `420` for `0644`) to a staged file.
+/// Applies a Kubernetes file `mode` (decimal, e.g. `420` for `0644`) to a staged file,
+/// refusing to follow symlinks.
 pub(crate) fn chmod_volume_file(path: &Path, mode: u32) {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode & 0o7777));
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = (path, mode);
-    }
+    let _ = chmod_volume_file_nofollow(path, mode);
+}
+
+#[cfg(unix)]
+// `rustix::fs::RawMode` / `st_mode` is `u16` on macOS/BSD and `u32` on Linux.
+#[allow(trivial_numeric_casts)]
+fn mode_from_u32(mode: u32) -> rustix::fs::Mode {
+    rustix::fs::Mode::from_raw_mode((mode & 0o7777) as rustix::fs::RawMode)
+}
+
+#[cfg(unix)]
+// `stat.st_mode` is `u16` on macOS/BSD and `u32` on Linux.
+#[allow(clippy::useless_conversion)]
+fn stat_mode_u32(st_mode: rustix::fs::RawMode) -> u32 {
+    u32::from(st_mode)
+}
+
+#[cfg(unix)]
+pub(crate) fn chmod_volume_file_nofollow(path: &Path, mode: u32) -> std::io::Result<()> {
+    use rustix::fs::{Mode, OFlags, fchmod};
+    let fd = open_nofollow(path, OFlags::RDONLY | OFlags::NONBLOCK, Mode::empty())?;
+    fchmod(&fd, mode_from_u32(mode)).map_err(std::io::Error::from)
+}
+
+#[cfg(not(unix))]
+pub(crate) fn chmod_volume_file_nofollow(_path: &Path, _mode: u32) -> std::io::Result<()> {
+    Ok(())
 }
 
 /// Mount points from `/proc/self/mountinfo` (field 5), with octal escapes decoded.
@@ -1023,57 +1092,129 @@ pub(crate) fn apply_fs_group_ownership(vol_dir: &Path, fs_group: u32) -> Result<
     apply_fs_group_ownership_with_options(vol_dir, fs_group, false, true)
 }
 
+#[cfg(unix)]
 pub(crate) fn apply_fs_group_ownership_with_options(
     vol_dir: &Path,
     fs_group: u32,
     readonly: bool,
     on_root_mismatch: bool,
 ) -> Result<(), KubeletError> {
-    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    use rustix::fs::{FileType, Mode, OFlags, fstat};
 
-    let root_meta = std::fs::symlink_metadata(vol_dir).map_err(KubeletError::Io)?;
-    if on_root_mismatch && root_meta.gid() == fs_group {
+    let root_fd = open_nofollow(vol_dir, OFlags::RDONLY | OFlags::DIRECTORY, Mode::empty())
+        .map_err(KubeletError::Io)?;
+    let root_stat = fstat(&root_fd).map_err(|errno| KubeletError::Io(errno.into()))?;
+    if FileType::from_raw_mode(root_stat.st_mode) != FileType::Directory {
+        return Err(KubeletError::Io(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "volume root is not a directory",
+        )));
+    }
+    if on_root_mismatch && root_stat.st_gid == fs_group {
         return Ok(());
     }
-    let mut stack = vec![vol_dir.to_path_buf()];
-    while let Some(path) = stack.pop() {
-        let Ok(meta) = std::fs::symlink_metadata(&path) else {
+
+    let mut stack = vec![root_fd];
+    while let Some(dir_fd) = stack.pop() {
+        apply_fs_group_to_fd(&dir_fd, fs_group, readonly, true)?;
+        collect_child_fs_group_entries(&dir_fd, fs_group, readonly, &mut stack)?;
+    }
+    Ok(())
+}
+
+#[cfg(not(unix))]
+pub(crate) fn apply_fs_group_ownership_with_options(
+    _vol_dir: &Path,
+    _fs_group: u32,
+    _readonly: bool,
+    _on_root_mismatch: bool,
+) -> Result<(), KubeletError> {
+    Ok(())
+}
+
+#[cfg(unix)]
+fn apply_fs_group_to_fd(
+    fd: &std::os::fd::OwnedFd,
+    fs_group: u32,
+    readonly: bool,
+    is_dir: bool,
+) -> Result<(), KubeletError> {
+    use rustix::fs::{Gid, fchmod, fchown, fstat};
+
+    let stat = fstat(fd).map_err(|errno| KubeletError::Io(errno.into()))?;
+    fchown(fd, None, Some(Gid::from_raw(fs_group)))
+        .map_err(|errno| KubeletError::Io(errno.into()))?;
+    let mut mode = stat_mode_u32(stat.st_mode);
+    if is_dir {
+        mode |= if readonly { 0o050 } else { 0o070 };
+    } else {
+        mode |= if readonly { 0o040 } else { 0o060 };
+        if mode & 0o100 != 0 {
+            mode |= 0o010;
+        }
+    }
+    let _ = fchmod(fd, mode_from_u32(mode));
+    Ok(())
+}
+
+#[cfg(unix)]
+fn collect_child_fs_group_entries(
+    dir_fd: &std::os::fd::OwnedFd,
+    fs_group: u32,
+    readonly: bool,
+    stack: &mut Vec<std::os::fd::OwnedFd>,
+) -> Result<(), KubeletError> {
+    use rustix::fs::{AtFlags, Dir, FileType, Mode, OFlags, fstat, openat, statat};
+
+    let Ok(mut dir) = Dir::read_from(dir_fd) else {
+        return Ok(());
+    };
+    while let Some(entry) = dir.read() {
+        let Ok(entry) = entry else {
             continue;
         };
-        if meta.file_type().is_symlink() {
+        let name = entry.file_name();
+        if name.to_bytes() == b"." || name.to_bytes() == b".." {
             continue;
         }
-        chown_group(&path, fs_group)?;
-        let mut mode = meta.permissions().mode();
-        if meta.is_dir() {
-            mode |= if readonly { 0o050 } else { 0o070 };
-        } else {
-            mode |= if readonly { 0o040 } else { 0o060 };
-            if mode & 0o100 != 0 {
-                mode |= 0o010;
-            }
+        let Ok(link_stat) = statat(dir_fd, name, AtFlags::SYMLINK_NOFOLLOW) else {
+            continue;
+        };
+        let link_type = FileType::from_raw_mode(link_stat.st_mode);
+        if link_type != FileType::Directory && link_type != FileType::RegularFile {
+            continue;
         }
-        let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode));
-        if meta.is_dir() {
-            let Ok(entries) = std::fs::read_dir(&path) else {
-                continue;
-            };
-            for entry in entries.flatten() {
-                stack.push(entry.path());
-            }
+        let Ok(child_fd) = openat(
+            dir_fd,
+            name,
+            OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
+            Mode::empty(),
+        ) else {
+            continue;
+        };
+        let Ok(child_stat) = fstat(&child_fd) else {
+            continue;
+        };
+        match FileType::from_raw_mode(child_stat.st_mode) {
+            FileType::Directory => stack.push(child_fd),
+            FileType::RegularFile => apply_fs_group_to_fd(&child_fd, fs_group, readonly, false)?,
+            _ => {},
         }
     }
     Ok(())
 }
 
-#[cfg(unix)]
-fn chown_group(path: &Path, gid: u32) -> Result<(), KubeletError> {
-    rustix::fs::chown(path, None, Some(rustix::fs::Gid::from_raw(gid)))
+#[cfg(all(test, unix))]
+pub(crate) fn chown_group(path: &Path, gid: u32) -> Result<(), KubeletError> {
+    use rustix::fs::{Gid, Mode, OFlags, fchown};
+    let fd = open_nofollow(path, OFlags::RDONLY | OFlags::NONBLOCK, Mode::empty())
+        .map_err(KubeletError::Io)?;
+    fchown(&fd, None, Some(Gid::from_raw(gid)))
         .map_err(|errno| KubeletError::Io(std::io::Error::from(errno)))
 }
 
-#[cfg(not(unix))]
-fn chown_group(_path: &Path, _gid: u32) -> Result<(), KubeletError> {
+#[cfg(all(test, not(unix)))]
+pub(crate) fn chown_group(_path: &Path, _gid: u32) -> Result<(), KubeletError> {
     Ok(())
 }
 
@@ -2469,6 +2610,90 @@ mod tests {
         // The root already carries the group, so no chown walk runs.
         apply_fs_group_ownership(&dir, gid).unwrap();
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn chmod_and_chown_refuse_planted_symlinks() {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
+        let temp = tempfile::tempdir().unwrap();
+        let target = temp.path().join("target.txt");
+        std::fs::write(&target, b"victim").unwrap();
+        std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o600)).unwrap();
+
+        let link = temp.path().join("planted-link");
+        symlink(&target, &link).unwrap();
+
+        assert!(super::chmod_volume_file_nofollow(&link, 0o777).is_err());
+        super::chmod_volume_file(&link, 0o777);
+        assert_eq!(
+            std::fs::symlink_metadata(&target)
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777,
+            0o600
+        );
+
+        let gid = std::fs::symlink_metadata(&target).unwrap().gid();
+        assert!(super::chown_group(&link, gid).is_err());
+
+        // write_volume_file unlinks the symlink and writes a fresh regular file without
+        // modifying the target's permissions or contents.
+        super::write_volume_file(&link, b"safe").unwrap();
+        assert!(
+            !std::fs::symlink_metadata(&link)
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+        assert_eq!(std::fs::read(&link).unwrap(), b"safe");
+        assert_eq!(std::fs::read(&target).unwrap(), b"victim");
+        assert_eq!(
+            std::fs::symlink_metadata(&target)
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777,
+            0o600
+        );
+
+        // fsGroup walk skips planted file and directory symlinks and refuses symlink roots.
+        let vol_dir = temp.path().join("vol");
+        std::fs::create_dir_all(&vol_dir).unwrap();
+        let outside_dir = temp.path().join("outside-dir");
+        std::fs::create_dir_all(&outside_dir).unwrap();
+        let outside_file = outside_dir.join("secret");
+        std::fs::write(&outside_file, b"keep").unwrap();
+        std::fs::set_permissions(&outside_file, std::fs::Permissions::from_mode(0o600)).unwrap();
+
+        symlink(&target, vol_dir.join("file-link")).unwrap();
+        symlink(&outside_dir, vol_dir.join("dir-link")).unwrap();
+
+        let root_gid = std::fs::symlink_metadata(&vol_dir).unwrap().gid();
+        super::apply_fs_group_ownership_with_options(&vol_dir, root_gid, false, false).unwrap();
+        assert_eq!(
+            std::fs::symlink_metadata(&target)
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777,
+            0o600
+        );
+        assert_eq!(
+            std::fs::symlink_metadata(&outside_file)
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777,
+            0o600
+        );
+        let symlink_root = temp.path().join("root-link");
+        symlink(&vol_dir, &symlink_root).unwrap();
+        assert!(
+            super::apply_fs_group_ownership_with_options(&symlink_root, root_gid, false, false)
+                .is_err()
+        );
     }
 
     #[test]
