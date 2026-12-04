@@ -682,7 +682,7 @@ fn outcome_to_response(
         Payload::ChunkedText(body) => chunked_text_response(outcome.status, body),
     };
     for (name, val) in outcome.headers {
-        resp.headers_mut().insert(name, val);
+        resp.headers_mut().append(name, val);
     }
     resp
 }

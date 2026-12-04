@@ -67,6 +67,7 @@ pub struct KubernetesApiClient {
     request_header_allowed_names: Vec<String>,
     service_cluster_ip_range: String,
     service_node_port_range: String,
+    allow_privileged: bool,
 }
 
 impl std::fmt::Debug for KubernetesApiClient {
@@ -371,6 +372,7 @@ impl KubernetesApiClient {
             request_header_allowed_names: vec!["system:auth-proxy".to_string()],
             service_cluster_ip_range: config.service_cluster_ip_range.clone(),
             service_node_port_range: config.service_node_port_range.clone(),
+            allow_privileged: config.allow_privileged,
         }
     }
 
@@ -3612,6 +3614,66 @@ impl KubernetesApiClient {
         }
     }
 
+    async fn load_namespace_pod_security_policy(
+        &self,
+        namespace: &str,
+    ) -> Result<crate::pod_security::NamespacePodSecurityPolicy, ApiserverError> {
+        let key = format!("{}/namespaces/{namespace}", self.storage.prefix());
+        let labels = match self.storage.get(&key).await? {
+            Some(kv) => serde_json::from_slice::<Value>(&kv.value)
+                .ok()
+                .and_then(|ns| ns.pointer("/metadata/labels").cloned()),
+            None => None,
+        };
+        crate::pod_security::NamespacePodSecurityPolicy::from_labels(labels.as_ref())
+    }
+
+    pub async fn evaluate_pod_security(
+        &self,
+        namespace: &str,
+        pod: &Value,
+    ) -> Result<crate::pod_security::PodSecurityEvaluation, ApiserverError> {
+        let policy = self.load_namespace_pod_security_policy(namespace).await?;
+        let eval = crate::pod_security::evaluate_pod_security(pod, &policy, self.allow_privileged);
+        if !eval.audit_violations.is_empty()
+            && let Some((level, version)) = &policy.audit
+        {
+            let pod_name = pod
+                .pointer("/metadata/name")
+                .and_then(Value::as_str)
+                .unwrap_or("<unnamed>");
+            eprintln!(
+                "PodSecurity audit violation for {namespace}/{pod_name} ({}:{}): {}",
+                level.as_str(),
+                version,
+                eval.audit_violations.join("; ")
+            );
+        }
+        if !eval.enforce_violations.is_empty() {
+            let pod_name = pod
+                .pointer("/metadata/name")
+                .and_then(Value::as_str)
+                .unwrap_or("<unnamed>");
+            return Err(ApiserverError::AdmissionDenied {
+                reason: crate::pod_security::format_enforce_denial(
+                    pod_name,
+                    &policy,
+                    &eval.enforce_violations,
+                ),
+            });
+        }
+        Ok(eval)
+    }
+
+    pub async fn pod_security_warnings(&self, namespace: &str, pod: &Value) -> Option<String> {
+        let policy = self
+            .load_namespace_pod_security_policy(namespace)
+            .await
+            .ok()?;
+        let eval = crate::pod_security::evaluate_pod_security(pod, &policy, self.allow_privileged);
+        eval.warn_header
+    }
+
     pub async fn create_pod(&self, namespace: &str, pod: Value) -> Result<Value, ApiserverError> {
         self.create_pod_options(namespace, pod, false).await
     }
@@ -3718,6 +3780,7 @@ impl KubernetesApiClient {
             pod = obj;
             Self::default_pod_spec(&mut pod);
         }
+        self.evaluate_pod_security(namespace, &pod).await?;
         Self::enforce_created_pod_generation(&mut pod, &name);
         let qos_class = Self::compute_pod_qos_class(&pod);
         Self::init_created_pod_status(&mut pod, qos_class);
@@ -4222,6 +4285,11 @@ impl KubernetesApiClient {
         self.admission.run_validating_admission(&adm_req).await?;
         if let Some(obj) = adm_req.object {
             pod = obj;
+        }
+        if subresource == Some("ephemeralcontainers")
+            || (subresource.is_none() && pod.get("spec") != old_pod.get("spec"))
+        {
+            self.evaluate_pod_security(namespace, &pod).await?;
         }
 
         if Self::should_update_pod_generation(&pod, &old_pod, subresource) {
