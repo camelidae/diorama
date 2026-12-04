@@ -417,3 +417,50 @@ async fn authenticated_crud_on_endpoints_and_endpointslices() {
             .is_err()
     );
 }
+
+#[tokio::test]
+async fn pod_create_overwrites_client_uid_and_rejects_traversal_volume_names() {
+    let dir = TempDir::new().unwrap();
+    let service = setup_service(&dir);
+    let client = service.admin_client();
+
+    let traversal_uid = "../../../../../../tmp/ryd-escape-marker";
+    let pod = json!({
+        "apiVersion": "v1",
+        "kind": "Pod",
+        "metadata": {
+            "name": "uid-override-pod",
+            "uid": traversal_uid
+        },
+        "spec": {
+            "containers": [{ "name": "c", "image": "busybox" }]
+        }
+    });
+    let created = client.create_pod("default", pod).await.unwrap();
+    let assigned_uid = created["metadata"]["uid"].as_str().unwrap();
+    assert_ne!(assigned_uid, traversal_uid);
+    assert_ne!(assigned_uid, "");
+    assert!(
+        assigned_uid
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-'),
+        "server-generated pod uid must be DNS-safe: {assigned_uid}"
+    );
+
+    for bad_vol in ["../../escape", "a/b", "..", ".hidden", "BAD_VOL", ""] {
+        let bad_pod = json!({
+            "apiVersion": "v1",
+            "kind": "Pod",
+            "metadata": { "name": "bad-vol-pod" },
+            "spec": {
+                "containers": [{ "name": "c", "image": "busybox" }],
+                "volumes": [{ "name": bad_vol, "emptyDir": {} }]
+            }
+        });
+        let err = client.create_pod("default", bad_pod).await.unwrap_err();
+        assert!(
+            matches!(err, ApiserverError::InvalidInput { ref field, .. } if field == "spec.volumes[0].name"),
+            "expected InvalidInput for volume name {bad_vol:?}, got {err:?}"
+        );
+    }
+}
