@@ -577,6 +577,13 @@ impl KubernetesApiClient {
         &self,
         mut doc: Value,
     ) -> Result<Value, ApiserverError> {
+        self.check_auth_detailed(
+            "create",
+            "authentication.k8s.io",
+            "selfsubjectreviews",
+            None,
+            None,
+        )?;
         let user_info = self.current_user_info().await;
         doc["status"] = json!({
             "userInfo": {
@@ -592,6 +599,13 @@ impl KubernetesApiClient {
     }
 
     pub async fn create_token_review(&self, mut doc: Value) -> Result<Value, ApiserverError> {
+        self.check_auth_detailed(
+            "create",
+            "authentication.k8s.io",
+            "tokenreviews",
+            None,
+            None,
+        )?;
         let token = doc
             .pointer("/spec/token")
             .and_then(Value::as_str)
@@ -1912,12 +1926,9 @@ impl KubernetesApiClient {
         Ok(result)
     }
 
-    /// Authorizes `pods/exec` (`create` or `get`) before upgrading a WebSocket exec connection.
+    /// Authorizes `pods/exec` (`create`) before upgrading a WebSocket exec connection.
     pub fn authorize_pod_exec(&self, namespace: &str, name: &str) -> Result<(), ApiserverError> {
         self.check_auth_detailed("create", "", "pods/exec", Some(namespace), Some(name))
-            .or_else(|_| {
-                self.check_auth_detailed("get", "", "pods/exec", Some(namespace), Some(name))
-            })
     }
 
     /// Name of the `ConfigMap` the root-ca cert publisher maintains in every namespace.

@@ -289,3 +289,114 @@ async fn http_rbac_objects_reach_the_authorizer_and_survive_restart() {
         "deleting the binding revokes the grant"
     );
 }
+
+#[tokio::test]
+async fn pods_exec_requires_create_verb_not_get() {
+    let temp = TempDir::new().unwrap();
+    let service = setup_service(&temp);
+    service.check_prerequisites().await.unwrap();
+    let admin = service.admin_client();
+    admin.create_namespace("exec-ns").await.unwrap();
+
+    // Grant only `get` on pods/exec
+    admin
+        .create_role(Role {
+            namespace: "exec-ns".to_string(),
+            name: "exec-getter".to_string(),
+            rules: vec![PolicyRule {
+                verbs: vec!["get".to_string()],
+                api_groups: vec![String::new()],
+                resources: vec!["pods/exec".to_string()],
+                resource_names: Vec::new(),
+                non_resource_urls: Vec::new(),
+            }],
+        })
+        .await
+        .unwrap();
+    admin
+        .create_role_binding(RoleBinding {
+            namespace: "exec-ns".to_string(),
+            name: "exec-getter-binding".to_string(),
+            role_ref: "exec-getter".to_string(),
+            subjects: vec![Subject::ServiceAccount {
+                namespace: "exec-ns".to_string(),
+                name: "reader".to_string(),
+            }],
+        })
+        .await
+        .unwrap();
+
+    let getter = service.service_account_client("exec-ns", "reader");
+    assert!(
+        matches!(
+            getter.authorize_pod_exec("exec-ns", "p1"),
+            Err(ApiserverError::Unauthorized { .. })
+        ),
+        "pods/exec must reject callers that only hold `get`"
+    );
+
+    // Grant `create` on pods/exec
+    admin
+        .create_role(Role {
+            namespace: "exec-ns".to_string(),
+            name: "exec-creator".to_string(),
+            rules: vec![PolicyRule {
+                verbs: vec!["create".to_string()],
+                api_groups: vec![String::new()],
+                resources: vec!["pods/exec".to_string()],
+                resource_names: Vec::new(),
+                non_resource_urls: Vec::new(),
+            }],
+        })
+        .await
+        .unwrap();
+    admin
+        .create_role_binding(RoleBinding {
+            namespace: "exec-ns".to_string(),
+            name: "exec-creator-binding".to_string(),
+            role_ref: "exec-creator".to_string(),
+            subjects: vec![Subject::ServiceAccount {
+                namespace: "exec-ns".to_string(),
+                name: "creator".to_string(),
+            }],
+        })
+        .await
+        .unwrap();
+
+    let creator = service.service_account_client("exec-ns", "creator");
+    creator
+        .authorize_pod_exec("exec-ns", "p1")
+        .expect("pods/exec must allow callers that hold `create`");
+}
+
+#[tokio::test]
+async fn unprivileged_service_account_denied_token_review_at_client_layer() {
+    let temp = TempDir::new().unwrap();
+    let service = setup_service(&temp);
+    service.check_prerequisites().await.unwrap();
+    let sa = service.service_account_client("default", "default");
+
+    let tr_err = sa
+        .create_token_review(serde_json::json!({
+            "apiVersion": "authentication.k8s.io/v1",
+            "kind": "TokenReview",
+            "spec": { "token": "opaque" }
+        }))
+        .await;
+    assert!(
+        matches!(tr_err, Err(ApiserverError::Unauthorized { .. })),
+        "unprivileged SA must be denied TokenReview"
+    );
+
+    let ssr = sa
+        .create_self_subject_review(serde_json::json!({
+            "apiVersion": "authentication.k8s.io/v1",
+            "kind": "SelfSubjectReview"
+        }))
+        .await
+        .expect("unprivileged SA may still create SelfSubjectReview");
+    assert_eq!(
+        ssr["status"]["userInfo"]["username"],
+        "system:serviceaccount:default:default"
+    );
+}

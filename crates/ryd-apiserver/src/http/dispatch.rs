@@ -1966,10 +1966,19 @@ async fn create_namespaced(
                 )
                 .await
         },
-        ("authorization.k8s.io", "localsubjectaccessreviews") => Ok(handle_subject_access_review(
-            doc,
-            "LocalSubjectAccessReview",
-        )),
+        ("authorization.k8s.io", "localsubjectaccessreviews") => {
+            client.check_auth_detailed(
+                "create",
+                "authorization.k8s.io",
+                "localsubjectaccessreviews",
+                Some(namespace),
+                None,
+            )?;
+            Ok(handle_subject_access_review(
+                doc,
+                "LocalSubjectAccessReview",
+            ))
+        },
         _ => {
             let kind = kind_name(resource)
                 .map(str::to_owned)
@@ -2187,12 +2196,33 @@ async fn create_cluster(
             client.create_self_subject_review(doc).await
         },
         ("authorization.k8s.io", "subjectaccessreviews") => {
+            client.check_auth_detailed(
+                "create",
+                "authorization.k8s.io",
+                "subjectaccessreviews",
+                None,
+                None,
+            )?;
             Ok(handle_subject_access_review(doc, "SubjectAccessReview"))
         },
         ("authorization.k8s.io", "selfsubjectaccessreviews") => {
+            client.check_auth_detailed(
+                "create",
+                "authorization.k8s.io",
+                "selfsubjectaccessreviews",
+                None,
+                None,
+            )?;
             Ok(handle_subject_access_review(doc, "SelfSubjectAccessReview"))
         },
         ("authorization.k8s.io", "selfsubjectrulesreviews") => {
+            client.check_auth_detailed(
+                "create",
+                "authorization.k8s.io",
+                "selfsubjectrulesreviews",
+                None,
+                None,
+            )?;
             Ok(handle_self_subject_rules_review(doc))
         },
         _ => {
