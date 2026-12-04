@@ -5,7 +5,7 @@ use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 
 use ryd_datastore::{DatastoreClient, DatastoreConfig, DatastoreEngine, DatastoreError};
-use ryd_pki::token::{JoinRole, JoinToken};
+use ryd_pki::token::{DEFAULT_JOIN_TOKEN_TTL_SECS, JoinRole, JoinToken};
 
 pub const HELP: &str = "Manage cluster join tokens.\n\nUsage:\n  rydctl token create [--role controller|worker] [--expiry <duration>] [--path <node-data>] [--api-endpoint <url>] [--peer-addr <ip:port>]\n  rydctl token list [--path <node-data>] [--peer-addr <ip:port>]\n  rydctl token invalidate <token-id> [--path <node-data>] [--peer-addr <ip:port>]\n";
 
@@ -34,7 +34,7 @@ impl Default for TokenOptions {
         Self {
             action: TokenAction::Create {
                 role: JoinRole::Worker,
-                expiry_secs: None,
+                expiry_secs: Some(DEFAULT_JOIN_TOKEN_TTL_SECS),
             },
             path: crate::DEFAULT_DATA_PATH.into(),
             api_endpoint: None,
@@ -45,9 +45,6 @@ impl Default for TokenOptions {
 
 fn parse_duration_secs(raw: &str) -> Result<Option<u64>, crate::ParseError> {
     let trimmed = raw.trim();
-    if trimmed == "0" || trimmed == "0s" {
-        return Ok(None);
-    }
     let (digits, multiplier) = if let Some(h) = trimmed.strip_suffix('h') {
         (h, 3600u64)
     } else if let Some(m) = trimmed.strip_suffix('m') {
@@ -60,7 +57,13 @@ fn parse_duration_secs(raw: &str) -> Result<Option<u64>, crate::ParseError> {
     let val = digits
         .parse::<u64>()
         .map_err(|_| crate::ParseError::UnknownFlag)?;
-    Ok(Some(val.saturating_mul(multiplier)))
+    let secs = val
+        .checked_mul(multiplier)
+        .ok_or(crate::ParseError::UnknownFlag)?;
+    if secs == 0 {
+        return Err(crate::ParseError::UnknownFlag);
+    }
+    Ok(Some(secs))
 }
 
 pub fn parse(args: &[String]) -> Result<TokenOptions, crate::ParseError> {
@@ -69,7 +72,7 @@ pub fn parse(args: &[String]) -> Result<TokenOptions, crate::ParseError> {
     };
     let mut options = TokenOptions::default();
     let mut role = JoinRole::Worker;
-    let mut expiry_secs = None;
+    let mut expiry_secs = Some(DEFAULT_JOIN_TOKEN_TTL_SECS);
     let mut invalidate_id: Option<String> = None;
 
     let mut rest = args[1..].iter();

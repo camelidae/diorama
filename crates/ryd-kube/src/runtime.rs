@@ -973,12 +973,6 @@ fn assemble_joined_controller(
     let state_dir = PathBuf::from(&config.config().path);
     let pki_dir = state_dir.join("pki");
     ClusterPki::install_controller_join_material(&pki_dir, material)?;
-    ClusterPki::new(ClusterPkiConfig::new(
-        pki_dir.clone(),
-        node_name.to_string(),
-        node_ip,
-    ))
-    .reconcile()?;
 
     let datastore_dir = state_dir.join(DATASTORE_DIR);
     std::fs::create_dir_all(&datastore_dir)?;

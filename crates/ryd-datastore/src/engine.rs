@@ -575,6 +575,7 @@ impl DatastoreEngine {
         "/registry/secrets/kube-system/bootstrap-token-";
     pub const BOOTSTRAP_ISSUED_PREFIX: &'static str = "/registry/bootstrap-tokens-issued/";
     pub const BOOTSTRAP_REVOKED_PREFIX: &'static str = "/registry/bootstrap-tokens-revoked/";
+    pub const BOOTSTRAP_CONSUMED_PREFIX: &'static str = "/registry/bootstrap-tokens-consumed/";
 
     pub async fn register_bootstrap_token(
         &self,
@@ -607,7 +608,8 @@ impl DatastoreEngine {
                 continue;
             };
             let revoked_key = format!("{}{}", Self::BOOTSTRAP_REVOKED_PREFIX, rec.token_id);
-            if self.get(&revoked_key).await?.is_none() {
+            let consumed_key = format!("{}{}", Self::BOOTSTRAP_CONSUMED_PREFIX, rec.token_id);
+            if self.get(&revoked_key).await?.is_none() && self.get(&consumed_key).await?.is_none() {
                 records.push(rec);
             }
         }
@@ -625,7 +627,7 @@ impl DatastoreEngine {
         Ok(deleted)
     }
 
-    pub async fn verify_bootstrap_token(
+    pub async fn verify_and_consume_bootstrap_token(
         &self,
         token: &ryd_pki::token::JoinToken,
         now_secs: u64,
@@ -634,7 +636,12 @@ impl DatastoreEngine {
         if self.get(&revoked_key).await.ok().flatten().is_some() {
             return Err("join token has been revoked".to_string());
         }
+        let consumed_key = format!("{}{}", Self::BOOTSTRAP_CONSUMED_PREFIX, token.token_id);
+        if self.get(&consumed_key).await.ok().flatten().is_some() {
+            return Err("join token has already been consumed".to_string());
+        }
         let secret_key = format!("{}{}", Self::BOOTSTRAP_SECRET_PREFIX, token.token_id);
+        let issued_key = format!("{}{}", Self::BOOTSTRAP_ISSUED_PREFIX, token.token_id);
         if let Some(kv) = self.get(&secret_key).await.ok().flatten() {
             let secret: serde_json::Value = serde_json::from_slice(&kv.value)
                 .map_err(|_| "corrupt bootstrap token secret".to_string())?;
@@ -643,19 +650,35 @@ impl DatastoreEngine {
             if rec.role != token.role {
                 return Err("join token role mismatch with bootstrap secret".to_string());
             }
-            if let Some(exp) = rec.expires_at
-                && now_secs > exp
-            {
+            let exp = rec
+                .expires_at
+                .ok_or_else(|| "join token secret missing expiration".to_string())?;
+            if now_secs > exp {
                 return Err("join token secret has expired".to_string());
             }
-            return Ok(());
-        }
-        let issued_key = format!("{}{}", Self::BOOTSTRAP_ISSUED_PREFIX, token.token_id);
-        if self.get(&issued_key).await.ok().flatten().is_some() {
+            let expected_hash = rec
+                .token_secret_sha256
+                .ok_or_else(|| "join token secret hash missing".to_string())?;
+            let actual_hash = ryd_pki::token::sha256_hex(token.token_secret.as_bytes());
+            if expected_hash != actual_hash {
+                return Err("join token secret mismatch".to_string());
+            }
+        } else if self.get(&issued_key).await.ok().flatten().is_some() {
             return Err("join token secret was deleted or invalidated".to_string());
+        } else {
+            let _ = self.create(&issued_key, b"issued".to_vec()).await;
         }
-        let _ = self.register_bootstrap_token(token).await;
-        Ok(())
+
+        match self.create(&consumed_key, b"consumed".to_vec()).await {
+            Ok(_) => {
+                let _ = self.delete(&secret_key, None).await;
+                Ok(())
+            },
+            Err(DatastoreError::KeyAlreadyExists(_)) => {
+                Err("join token has already been consumed".to_string())
+            },
+            Err(err) => Err(format!("failed to record join token consumption: {err}")),
+        }
     }
 
     fn read_snapshot(path: &Path) -> Result<(BTreeMap<String, KeyValue>, u64), DatastoreError> {
