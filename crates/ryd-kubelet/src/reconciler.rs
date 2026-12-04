@@ -2557,6 +2557,7 @@ pub struct PodReconciler {
     registered_nodes: Arc<Mutex<BTreeSet<String>>>,
     pod_certificates: PodCertificateCache,
     started_pods: Arc<Mutex<BTreeSet<String>>>,
+    local_pods: Arc<Mutex<BTreeMap<(String, String), Value>>>,
     observed_taint_times: Arc<Mutex<BTreeMap<(String, String), u64>>>,
     multi_node: bool,
     companion_node: bool,
@@ -2610,6 +2611,7 @@ impl PodReconciler {
             registered_nodes: Arc::new(Mutex::new(BTreeSet::new())),
             pod_certificates: Arc::new(Mutex::new(BTreeMap::new())),
             started_pods: Arc::new(Mutex::new(BTreeSet::new())),
+            local_pods: Arc::new(Mutex::new(BTreeMap::new())),
             observed_taint_times: Arc::new(Mutex::new(BTreeMap::new())),
             multi_node: false,
             companion_node: false,
@@ -2621,6 +2623,21 @@ impl PodReconciler {
     pub fn with_companion_node(mut self, companion_node: bool) -> Self {
         self.companion_node = companion_node;
         self
+    }
+
+    pub(crate) fn record_local_pod(&self, namespace: &str, name: &str, pod: &Value) {
+        self.local_pods
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert((namespace.to_string(), name.to_string()), pod.clone());
+    }
+
+    pub(crate) fn local_pod(&self, namespace: &str, name: &str) -> Option<Value> {
+        self.local_pods
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(&(namespace.to_string(), name.to_string()))
+            .cloned()
     }
 
     /// Reports whether the synthetic companion worker node is enabled.
@@ -4805,6 +4822,7 @@ impl PodReconciler {
         let orig_pod = pod;
         let name = pod_name(pod);
         pod_uid(pod)?;
+        self.record_local_pod(namespace, name, orig_pod);
         if matches!(
             pod.pointer("/status/phase").and_then(Value::as_str),
             Some("Succeeded" | "Failed")
@@ -5710,6 +5728,10 @@ impl PodReconciler {
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .remove(uid);
+            self.local_pods
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .remove(&(namespace.to_string(), name.to_string()));
             return Ok(());
         }
         self.finish_deletion(namespace, name, uid).await
@@ -5732,6 +5754,10 @@ impl PodReconciler {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .remove(uid);
+        self.local_pods
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(&(namespace.to_string(), name.to_string()));
         self.backoff
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)

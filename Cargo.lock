@@ -4066,6 +4066,7 @@ name = "rydlet"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "boring",
  "bytes",
  "futures-util",
  "rustix 1.1.6",
@@ -4082,6 +4083,7 @@ dependencies = [
  "thiserror 2.0.18",
  "tokio",
  "tokio-quiche",
+ "x509-parser",
 ]
 
 [[package]]

@@ -14,74 +14,7 @@ use rydlet::{KubeletConfigOptions, KubeletService, MockRuntimeProvider};
 async fn setup_two_node_kubelets(
     root: &Path,
 ) -> (KubeletService, KubeletService, ClusterPodRouter) {
-    let node_ip: IpAddr = "127.0.0.1".parse().unwrap();
-    let pki_dir1 = root.join("pki-1");
-    let pki_dir2 = root.join("pki-2");
-    std::fs::create_dir_all(&pki_dir1).unwrap();
-    std::fs::create_dir_all(&pki_dir2).unwrap();
-
-    ClusterPki::new(ClusterPkiConfig::new(
-        pki_dir1.clone(),
-        "node-1".to_string(),
-        node_ip,
-    ))
-    .reconcile()
-    .unwrap();
-    ClusterPki::new(ClusterPkiConfig::new(
-        pki_dir2.clone(),
-        "node-2".to_string(),
-        node_ip,
-    ))
-    .reconcile()
-    .unwrap();
-
-    let (engine, _) = DatastoreEngine::open(DatastoreConfig::new(root.join("ds"))).unwrap();
-    let storage = KubernetesStorage::new(engine.client(), "/registry");
-
-    let apiserver = Arc::new(ApiserverService::new(
-        ApiserverConfig::default_for_pki(&pki_dir1, node_ip),
-        storage.clone(),
-    ));
-    apiserver.check_prerequisites().await.unwrap();
-    apiserver.start().unwrap();
-
-    let kubelet_dir1 = root.join("kubelet-1");
-    let kubelet_dir2 = root.join("kubelet-2");
-    std::fs::create_dir_all(&kubelet_dir1).unwrap();
-    std::fs::create_dir_all(&kubelet_dir2).unwrap();
-
-    let opts1 =
-        KubeletConfigOptions::default_for_pki(&pki_dir1, "node-1", "127.0.0.1", &kubelet_dir1);
-    let opts2 =
-        KubeletConfigOptions::default_for_pki(&pki_dir2, "node-2", "127.0.0.1", &kubelet_dir2);
-
-    let runtime1 = Arc::new(MockRuntimeProvider::new("managed-containerd"));
-    let runtime2 = Arc::new(MockRuntimeProvider::new("managed-containerd"));
-
-    let kubelet1 = KubeletService::new(opts1, apiserver.clone(), runtime1).with_multi_node(true);
-    let kubelet2 = KubeletService::new(opts2, apiserver, runtime2).with_multi_node(true);
-
-    kubelet1.start().await.unwrap();
-    kubelet2.start().await.unwrap();
-
-    let quic_addr: SocketAddr = kubelet2
-        .start_quic_proxy_server(
-            "127.0.0.1:0".parse().unwrap(),
-            pki_dir2.join("kube-apiserver.crt"),
-            pki_dir2.join("kube-apiserver.key"),
-        )
-        .await
-        .unwrap();
-
-    let router = ClusterPodRouter::new("node-1", storage)
-        .with_local_log_reader(Arc::new(kubelet1.log_source()))
-        .with_local_exec(Arc::new(kubelet1.exec_source()))
-        .with_client_tls(
-            pki_dir1.join("kube-apiserver.crt"),
-            pki_dir1.join("kube-apiserver.key"),
-        );
-    router.register_peer_endpoint("node-2", quic_addr);
-
+    let (kubelet1, kubelet2, router, _, _) = setup_two_node_with_addr(root).await;
     (kubelet1, kubelet2, router)
 }
 
@@ -343,4 +276,237 @@ async fn test_streaming_logs_follow_and_interactive_exec_over_quic() {
         .expect("timed out waiting for Exit")
         .expect("exec stream closed");
     assert_eq!(exit_frame, ExecStreamOutput::Exit(0));
+}
+
+async fn setup_two_node_with_addr(
+    root: &Path,
+) -> (
+    KubeletService,
+    KubeletService,
+    ClusterPodRouter,
+    KubernetesStorage,
+    SocketAddr,
+) {
+    let node_ip: IpAddr = "127.0.0.1".parse().unwrap();
+    let pki_dir1 = root.join("pki-1");
+    let pki_dir2 = root.join("pki-2");
+    std::fs::create_dir_all(&pki_dir1).unwrap();
+    std::fs::create_dir_all(&pki_dir2).unwrap();
+
+    ClusterPki::new(ClusterPkiConfig::new(
+        pki_dir1.clone(),
+        "node-1".to_string(),
+        node_ip,
+    ))
+    .reconcile()
+    .unwrap();
+    let node2_material = ClusterPki::issue_worker_join_material(
+        &pki_dir1,
+        "node-2",
+        node_ip,
+        "https://127.0.0.1:6443",
+    )
+    .unwrap();
+    ClusterPki::install_worker_join_material(&pki_dir2, &node2_material).unwrap();
+
+    let (engine, _) = DatastoreEngine::open(DatastoreConfig::new(root.join("ds"))).unwrap();
+    let storage = KubernetesStorage::new(engine.client(), "/registry");
+
+    let apiserver = Arc::new(ApiserverService::new(
+        ApiserverConfig::default_for_pki(&pki_dir1, node_ip),
+        storage.clone(),
+    ));
+    apiserver.check_prerequisites().await.unwrap();
+    apiserver.start().unwrap();
+
+    let kubelet_dir1 = root.join("kubelet-1");
+    let kubelet_dir2 = root.join("kubelet-2");
+    std::fs::create_dir_all(&kubelet_dir1).unwrap();
+    std::fs::create_dir_all(&kubelet_dir2).unwrap();
+
+    let opts1 =
+        KubeletConfigOptions::default_for_pki(&pki_dir1, "node-1", "127.0.0.1", &kubelet_dir1);
+    let opts2 =
+        KubeletConfigOptions::default_for_pki(&pki_dir2, "node-2", "127.0.0.1", &kubelet_dir2);
+
+    let kubelet1 = KubeletService::new(
+        opts1,
+        apiserver.clone(),
+        Arc::new(MockRuntimeProvider::new("managed-containerd")),
+    )
+    .with_multi_node(true);
+    let kubelet2 = KubeletService::new(
+        opts2,
+        apiserver,
+        Arc::new(MockRuntimeProvider::new("managed-containerd")),
+    )
+    .with_multi_node(true);
+
+    kubelet1.start().await.unwrap();
+    kubelet2.start().await.unwrap();
+
+    let quic_addr = kubelet2
+        .start_quic_proxy_server(
+            "127.0.0.1:0".parse().unwrap(),
+            pki_dir2.join("kubelet.crt"),
+            pki_dir2.join("kubelet.key"),
+        )
+        .await
+        .unwrap();
+
+    let router = ClusterPodRouter::new("node-1", storage.clone())
+        .with_local_log_reader(Arc::new(kubelet1.log_source()))
+        .with_local_exec(Arc::new(kubelet1.exec_source()))
+        .with_client_tls(
+            pki_dir1.join("kube-apiserver.crt"),
+            pki_dir1.join("kube-apiserver.key"),
+        );
+    router.register_peer_endpoint("node-2", quic_addr);
+
+    (kubelet1, kubelet2, router, storage, quic_addr)
+}
+
+#[tokio::test]
+async fn test_quic_proxy_refuses_no_cert_and_unauthorized_certs() {
+    let temp = TempDir::new().unwrap();
+    let (kubelet1, kubelet2, _router, storage, quic_addr) =
+        setup_two_node_with_addr(temp.path()).await;
+    let client = kubelet1.client();
+
+    let pod_spec = serde_json::json!({
+        "apiVersion": "v1",
+        "kind": "Pod",
+        "metadata": { "name": "target-pod", "namespace": "default" },
+        "spec": {
+            "nodeName": "node-2",
+            "containers": [{ "name": "app", "image": "docker.io/library/nginx:1.27" }]
+        }
+    });
+    client.create_pod("default", pod_spec).await.unwrap();
+    kubelet2.reconcile_once().await.unwrap();
+    let running_pod = client.get_pod("default", "target-pod").await.unwrap();
+
+    // 1. Unauthenticated client (no client certificate) must be refused on exec and log.
+    let no_cert_router = ClusterPodRouter::new("node-1", storage.clone());
+    no_cert_router.register_peer_endpoint("node-2", quic_addr);
+    assert!(
+        no_cert_router
+            .exec_in_pod(&running_pod, "app", &["id".to_string()])
+            .await
+            .is_err(),
+        "no-cert exec over kubelet QUIC proxy must be refused"
+    );
+    assert!(
+        no_cert_router
+            .read_pod_log(&running_pod, &PodLogOptions::default())
+            .await
+            .is_err(),
+        "no-cert log over kubelet QUIC proxy must be refused"
+    );
+
+    // 2. Client cert signed by an untrusted CA must be refused.
+    let rogue_pki = temp.path().join("rogue-pki");
+    std::fs::create_dir_all(&rogue_pki).unwrap();
+    ClusterPki::new(ClusterPkiConfig::new(
+        rogue_pki.clone(),
+        "rogue-node".to_string(),
+        "127.0.0.1".parse().unwrap(),
+    ))
+    .reconcile()
+    .unwrap();
+    let rogue_router = ClusterPodRouter::new("node-1", storage.clone()).with_client_tls(
+        rogue_pki.join("kube-apiserver.crt"),
+        rogue_pki.join("kube-apiserver.key"),
+    );
+    rogue_router.register_peer_endpoint("node-2", quic_addr);
+    assert!(
+        rogue_router
+            .exec_in_pod(&running_pod, "app", &["id".to_string()])
+            .await
+            .is_err(),
+        "untrusted-CA exec over kubelet QUIC proxy must be refused"
+    );
+
+    // 3. Cluster-CA-signed non-API/front-proxy identity (kube-proxy) must be refused.
+    let non_api_router = ClusterPodRouter::new("node-1", storage).with_client_tls(
+        temp.path().join("pki-1/kube-proxy.crt"),
+        temp.path().join("pki-1/kube-proxy.key"),
+    );
+    non_api_router.register_peer_endpoint("node-2", quic_addr);
+    assert!(
+        non_api_router
+            .exec_in_pod(&running_pod, "app", &["id".to_string()])
+            .await
+            .is_err(),
+        "non-API client cert exec over kubelet QUIC proxy must be refused"
+    );
+}
+
+#[tokio::test]
+async fn test_quic_proxy_denies_exec_and_log_for_pod_not_on_this_node() {
+    let temp = TempDir::new().unwrap();
+    let (kubelet1, _kubelet2, _router, storage, quic_addr) =
+        setup_two_node_with_addr(temp.path()).await;
+    let client = kubelet1.client();
+
+    let pod_spec = serde_json::json!({
+        "apiVersion": "v1",
+        "kind": "Pod",
+        "metadata": { "name": "node1-only-pod", "namespace": "default" },
+        "spec": {
+            "nodeName": "node-1",
+            "containers": [{ "name": "app", "image": "docker.io/library/nginx:1.27" }]
+        }
+    });
+    client.create_pod("default", pod_spec).await.unwrap();
+    let rep1 = kubelet1.reconcile_once().await.unwrap();
+    assert_eq!(rep1.synced, 1);
+    let pod_on_node1 = client.get_pod("default", "node1-only-pod").await.unwrap();
+
+    // Authorized API client sends requests directly to node-2's QUIC proxy for node-1's pod.
+    let direct_to_node2 = ClusterPodRouter::new("caller-node", storage).with_client_tls(
+        temp.path().join("pki-1/kube-apiserver.crt"),
+        temp.path().join("pki-1/kube-apiserver.key"),
+    );
+    direct_to_node2.register_peer_endpoint("node-1", quic_addr);
+    direct_to_node2.register_peer_endpoint("node-2", quic_addr);
+
+    let exec_err = direct_to_node2
+        .exec_in_pod(&pod_on_node1, "app", &["id".to_string()])
+        .await
+        .unwrap_err();
+    assert!(
+        exec_err.to_string().contains("not assigned"),
+        "expected denial for pod on node-1, got: {exec_err}"
+    );
+
+    let log_err = direct_to_node2
+        .read_pod_log(&pod_on_node1, &PodLogOptions::default())
+        .await
+        .unwrap_err();
+    assert!(
+        log_err.to_string().contains("not assigned"),
+        "expected log denial for pod on node-1, got: {log_err}"
+    );
+
+    // Even if the request body spoofs spec.nodeName = "node-2", node-2 must check local kubelet
+    // state and deny exec/log because node1-only-pod is not running on node-2.
+    let mut spoofed_pod = pod_on_node1;
+    spoofed_pod["spec"]["nodeName"] = serde_json::json!("node-2");
+    let spoof_exec_err = direct_to_node2
+        .exec_in_pod(&spoofed_pod, "app", &["id".to_string()])
+        .await
+        .unwrap_err();
+    assert!(
+        spoof_exec_err.to_string().contains("not assigned"),
+        "spoofed spec.nodeName must be denied by local kubelet state, got: {spoof_exec_err}"
+    );
+    let spoof_log_err = direct_to_node2
+        .read_pod_log(&spoofed_pod, &PodLogOptions::default())
+        .await
+        .unwrap_err();
+    assert!(
+        spoof_log_err.to_string().contains("not assigned"),
+        "spoofed spec.nodeName log must be denied by local kubelet state, got: {spoof_log_err}"
+    );
 }

@@ -1,9 +1,11 @@
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, OnceLock};
 
 use async_trait::async_trait;
+use boring::ssl::{SslContextBuilder, SslFiletype, SslMethod, SslVerifyMode};
+use boring::x509::X509;
 use bytes::Buf;
 use futures_util::{SinkExt, StreamExt};
 use ryd_apiserver::{
@@ -17,10 +19,12 @@ use tokio_quiche::http3::driver::{
     InboundFrame, IncomingH3Headers, OutboundFrame, ServerH3Driver, ServerH3Event,
 };
 use tokio_quiche::http3::settings::Http3Settings;
-use tokio_quiche::metrics::DefaultMetrics;
+use tokio_quiche::metrics::{DefaultMetrics, Metrics};
+use tokio_quiche::quic::{ConnectionHook, HandshakeInfo, QuicheConnection};
 use tokio_quiche::quiche::h3::{Header, NameValue};
 use tokio_quiche::settings::{CertificateKind, Hooks, QuicSettings, TlsCertificatePaths};
-use tokio_quiche::{ConnectionParams, ServerH3Controller, listen};
+use tokio_quiche::{ApplicationOverQuic, ConnectionParams, QuicResult, ServerH3Controller, listen};
+use x509_parser::prelude::{FromDer, GeneralName, ParsedExtension, X509Certificate};
 
 use crate::config::KubeletConfigOptions;
 use crate::container::ContainerEnvironment;
@@ -29,7 +33,8 @@ use crate::health::KubeletHealthReport;
 use crate::reconciler::{PodReconciler, resolve_container};
 use crate::registration::NodeRegistration;
 use crate::workload::{
-    CpuManager, ExecResult, LogOptions, ReconcileReport, RuntimeProvider, WorkloadRestartReport,
+    CpuManager, ExecResult, LABEL_MANAGED_BY, LABEL_POD_UID, LogOptions, MANAGED_BY,
+    ReconcileReport, RuntimeProvider, WorkloadRestartReport,
 };
 
 /// Kubelet service orchestrating node lifecycle, registration, and workload execution.
@@ -489,21 +494,30 @@ impl KubeletService {
     }
 
     /// Starts a `tokio-quiche` HTTP/3 listener (`ServerH3Driver`) serving remote
-    /// `/pods/log` and `/pods/exec` requests from peer API servers.
+    /// `/pods/log` and `/pods/exec` requests from authenticated API/front-proxy peers.
     pub async fn start_quic_proxy_server(
         &self,
         listen_addr: SocketAddr,
         cert_file: PathBuf,
         key_file: PathBuf,
     ) -> Result<SocketAddr, KubeletError> {
+        let ca_pem = load_proxy_ca_pem(&self.options.ca_file)?;
+        let cert_str = cert_file.to_string_lossy().into_owned();
+        let key_str = key_file.to_string_lossy().into_owned();
+        build_proxy_ssl_context_builder(&self.options.ca_file, &ca_pem, &cert_str, &key_str)?;
+
         let socket = UdpSocket::bind(listen_addr).await?;
         let local_addr = socket.local_addr()?;
 
-        let cert_str = cert_file.to_string_lossy().into_owned();
-        let key_str = key_file.to_string_lossy().into_owned();
         let mut quic_settings = QuicSettings::default();
         quic_settings.max_idle_timeout = Some(std::time::Duration::from_secs(30));
 
+        let hooks = Hooks {
+            connection_hook: Some(Arc::new(KubeletProxyTlsHook {
+                ca_file: self.options.ca_file.clone(),
+                ca_pem: ca_pem.clone(),
+            })),
+        };
         let params = ConnectionParams::new_server(
             quic_settings,
             TlsCertificatePaths {
@@ -511,7 +525,7 @@ impl KubeletService {
                 private_key: &key_str,
                 kind: CertificateKind::X509,
             },
-            Hooks::default(),
+            hooks,
         );
 
         let mut listeners = listen([socket], params, DefaultMetrics).map_err(|e| {
@@ -527,8 +541,15 @@ impl KubeletService {
                 reason: "missing QUIC listener stream".to_string(),
             })?;
 
-        let log_source = self.log_source();
-        let exec_source = self.exec_source();
+        let proxy_ctx = KubeletProxyContext {
+            node_name: self.options.node_name.clone(),
+            companion_node: self.options.companion_node,
+            runtime: self.runtime.clone(),
+            client: self.client(),
+            reconciler: self.reconciler.clone(),
+            log_source: self.log_source(),
+            exec_source: self.exec_source(),
+        };
         let running = Arc::clone(&self.running);
 
         tokio::spawn(async move {
@@ -538,12 +559,18 @@ impl KubeletService {
                 }
                 if let Ok(conn) = conn_res {
                     let (driver, controller) = ServerH3Driver::new(Http3Settings::default());
-                    let quic_conn = conn.start(driver);
+                    let verified_peer = Arc::new(OnceLock::new());
+                    let mtls_driver = AuthorizedServerH3Driver {
+                        inner: driver,
+                        ca_pem: ca_pem.clone(),
+                        verified_peer: Arc::clone(&verified_peer),
+                    };
+                    let quic_conn = conn.start(mtls_driver);
                     tokio::spawn(handle_kubelet_h3_connection(
                         controller,
                         quic_conn,
-                        log_source.clone(),
-                        exec_source.clone(),
+                        verified_peer,
+                        proxy_ctx.clone(),
                     ));
                 }
             }
@@ -553,11 +580,402 @@ impl KubeletService {
     }
 }
 
+#[derive(Clone, Debug)]
+struct KubeletProxyContext {
+    node_name: String,
+    companion_node: bool,
+    runtime: Arc<dyn RuntimeProvider>,
+    client: KubernetesApiClient,
+    reconciler: PodReconciler,
+    log_source: KubeletLogSource,
+    exec_source: KubeletExecSource,
+}
+
+impl KubeletProxyContext {
+    fn is_local_node(&self, assigned: &str) -> bool {
+        if assigned == self.node_name {
+            return true;
+        }
+        self.companion_node && assigned == crate::config::companion_node_name(&self.node_name)
+    }
+
+    async fn resolve_authorized_local_pod(&self, req_pod: &Value) -> Result<Value, ApiserverError> {
+        let namespace = req_pod
+            .pointer("/metadata/namespace")
+            .and_then(Value::as_str)
+            .filter(|ns| !ns.is_empty())
+            .unwrap_or("default");
+        let name = req_pod
+            .pointer("/metadata/name")
+            .and_then(Value::as_str)
+            .filter(|n| !n.is_empty())
+            .ok_or_else(|| ApiserverError::BadRequest {
+                message: "pod metadata.name is required".to_string(),
+            })?;
+
+        let local_pod = self.reconciler.local_pod(namespace, name).ok_or_else(|| {
+            ApiserverError::BadRequest {
+                message: format!(
+                    "pod {namespace}/{name} is not assigned to node {}",
+                    self.node_name
+                ),
+            }
+        })?;
+
+        let auth_pod =
+            self.client
+                .get_pod(namespace, name)
+                .await
+                .map_err(|_| ApiserverError::BadRequest {
+                    message: format!(
+                        "pod {namespace}/{name} is not assigned to node {}",
+                        self.node_name
+                    ),
+                })?;
+        let assigned = auth_pod
+            .pointer("/spec/nodeName")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        if !self.is_local_node(assigned) {
+            return Err(ApiserverError::BadRequest {
+                message: format!(
+                    "pod {namespace}/{name} is not assigned to node {}",
+                    self.node_name
+                ),
+            });
+        }
+
+        let auth_uid = auth_pod
+            .pointer("/metadata/uid")
+            .and_then(Value::as_str)
+            .filter(|uid| !uid.is_empty())
+            .ok_or_else(|| ApiserverError::BadRequest {
+                message: format!("pod {namespace}/{name} has no uid"),
+            })?;
+        if let Some(req_uid) = req_pod
+            .pointer("/metadata/uid")
+            .and_then(Value::as_str)
+            .filter(|uid| !uid.is_empty())
+            && req_uid != auth_uid
+        {
+            return Err(ApiserverError::BadRequest {
+                message: format!("pod {namespace}/{name} uid mismatch"),
+            });
+        }
+        if local_pod.pointer("/metadata/uid").and_then(Value::as_str) != Some(auth_uid) {
+            return Err(ApiserverError::BadRequest {
+                message: format!(
+                    "pod {namespace}/{name} local state uid mismatch on node {}",
+                    self.node_name
+                ),
+            });
+        }
+
+        self.verify_local_sandbox(namespace, name, auth_uid).await?;
+        Ok(auth_pod)
+    }
+
+    async fn verify_local_sandbox(
+        &self,
+        namespace: &str,
+        name: &str,
+        uid: &str,
+    ) -> Result<(), ApiserverError> {
+        let filter = ryd_cri::runtime::v1::PodSandboxFilter {
+            label_selector: std::collections::BTreeMap::from([
+                (LABEL_MANAGED_BY.to_string(), MANAGED_BY.to_string()),
+                (LABEL_POD_UID.to_string(), uid.to_string()),
+            ]),
+            ..ryd_cri::runtime::v1::PodSandboxFilter::default()
+        };
+        let sandboxes = self
+            .runtime
+            .list_pod_sandbox(Some(&filter))
+            .await
+            .map_err(|e| ApiserverError::Internal {
+                reason: format!("failed to query local CRI sandboxes: {e}"),
+            })?;
+        let has_sandbox = sandboxes.iter().any(|sb| {
+            sb.metadata.as_ref().is_some_and(|meta| {
+                meta.uid == uid && meta.name == name && meta.namespace == namespace
+            })
+        });
+        if !has_sandbox {
+            return Err(ApiserverError::BadRequest {
+                message: format!(
+                    "pod {namespace}/{name} has no local sandbox on node {}",
+                    self.node_name
+                ),
+            });
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug)]
+struct PeerIdentity {
+    common_name: String,
+    organizations: Vec<String>,
+    dns_names: Vec<String>,
+}
+
+struct KubeletProxyTlsHook {
+    ca_file: PathBuf,
+    ca_pem: String,
+}
+
+impl ConnectionHook for KubeletProxyTlsHook {
+    fn create_custom_ssl_context_builder(
+        &self,
+        tls: TlsCertificatePaths<'_>,
+    ) -> Option<SslContextBuilder> {
+        build_proxy_ssl_context_builder(&self.ca_file, &self.ca_pem, tls.cert, tls.private_key).ok()
+    }
+}
+
+fn load_proxy_ca_pem(ca_file: &Path) -> Result<String, KubeletError> {
+    if !ca_file.exists() {
+        return Err(KubeletError::MissingCredential {
+            path: ca_file.to_path_buf(),
+            component: "root-ca",
+        });
+    }
+    let ca_pem =
+        std::fs::read_to_string(ca_file).map_err(|e| KubeletError::InvalidConfiguration {
+            field: "ca_file".to_string(),
+            reason: format!("failed to read ca_file {}: {e}", ca_file.display()),
+        })?;
+    if X509::stack_from_pem(ca_pem.as_bytes()).is_err_or_empty() {
+        return Err(KubeletError::InvalidConfiguration {
+            field: "ca_file".to_string(),
+            reason: format!(
+                "ca_file {} contains no valid X.509 CA certificates",
+                ca_file.display()
+            ),
+        });
+    }
+    Ok(ca_pem)
+}
+
+trait IsErrOrEmpty {
+    fn is_err_or_empty(&self) -> bool;
+}
+
+impl<T, E> IsErrOrEmpty for Result<Vec<T>, E> {
+    fn is_err_or_empty(&self) -> bool {
+        match self {
+            Ok(v) => v.is_empty(),
+            Err(_) => true,
+        }
+    }
+}
+
+fn build_proxy_ssl_context_builder(
+    ca_file: &Path,
+    ca_pem: &str,
+    cert_path: &str,
+    key_path: &str,
+) -> Result<SslContextBuilder, KubeletError> {
+    let mut builder = SslContextBuilder::new(SslMethod::tls()).map_err(|e| {
+        KubeletError::InvalidConfiguration {
+            field: "quic_proxy".to_string(),
+            reason: format!("failed to create SSL context builder: {e}"),
+        }
+    })?;
+    builder.set_certificate_chain_file(cert_path).map_err(|e| {
+        KubeletError::InvalidConfiguration {
+            field: "cert_file".to_string(),
+            reason: format!("failed to load proxy server certificate {cert_path}: {e}"),
+        }
+    })?;
+    builder
+        .set_private_key_file(key_path, SslFiletype::PEM)
+        .map_err(|e| KubeletError::InvalidConfiguration {
+            field: "key_file".to_string(),
+            reason: format!("failed to load proxy server private key {key_path}: {e}"),
+        })?;
+    builder
+        .check_private_key()
+        .map_err(|e| KubeletError::InvalidConfiguration {
+            field: "key_file".to_string(),
+            reason: format!("proxy server certificate/key mismatch: {e}"),
+        })?;
+    builder
+        .set_ca_file(ca_file)
+        .map_err(|e| KubeletError::InvalidConfiguration {
+            field: "ca_file".to_string(),
+            reason: format!("failed to load proxy client CA {}: {e}", ca_file.display()),
+        })?;
+    let ca_certs = X509::stack_from_pem(ca_pem.as_bytes()).map_err(|e| {
+        KubeletError::InvalidConfiguration {
+            field: "ca_file".to_string(),
+            reason: format!("failed to parse proxy client CA {}: {e}", ca_file.display()),
+        }
+    })?;
+    for ca in ca_certs {
+        builder
+            .add_client_ca(&ca)
+            .map_err(|e| KubeletError::InvalidConfiguration {
+                field: "ca_file".to_string(),
+                reason: format!(
+                    "failed to register proxy client CA {}: {e}",
+                    ca_file.display()
+                ),
+            })?;
+    }
+    builder.set_verify(SslVerifyMode::PEER | SslVerifyMode::FAIL_IF_NO_PEER_CERT);
+    Ok(builder)
+}
+
+struct AuthorizedServerH3Driver {
+    inner: ServerH3Driver,
+    ca_pem: String,
+    verified_peer: Arc<OnceLock<PeerIdentity>>,
+}
+
+impl ApplicationOverQuic for AuthorizedServerH3Driver {
+    fn on_conn_established(
+        &mut self,
+        qconn: &mut QuicheConnection,
+        handshake_info: &HandshakeInfo,
+    ) -> QuicResult<()> {
+        let peer_der = qconn
+            .peer_cert()
+            .ok_or("kubelet proxy requires a verified client certificate")?;
+        let identity = verify_and_authorize_peer_cert(peer_der, &self.ca_pem)
+            .map_err(|reason| format!("unauthorized kubelet proxy client: {reason}"))?;
+        let _ = self.verified_peer.set(identity);
+        self.inner.on_conn_established(qconn, handshake_info)
+    }
+
+    fn should_act(&self) -> bool {
+        self.inner.should_act()
+    }
+
+    fn wait_for_data(
+        &mut self,
+        qconn: &mut QuicheConnection,
+    ) -> impl std::future::Future<Output = QuicResult<()>> + Send {
+        self.inner.wait_for_data(qconn)
+    }
+
+    fn process_reads(&mut self, qconn: &mut QuicheConnection) -> QuicResult<()> {
+        self.inner.process_reads(qconn)
+    }
+
+    fn process_writes(&mut self, qconn: &mut QuicheConnection) -> QuicResult<()> {
+        self.inner.process_writes(qconn)
+    }
+
+    fn on_conn_close<M: Metrics>(
+        &mut self,
+        qconn: &mut QuicheConnection,
+        metrics: &M,
+        connection_result: &QuicResult<()>,
+    ) {
+        self.inner.on_conn_close(qconn, metrics, connection_result);
+    }
+}
+
+fn verify_and_authorize_peer_cert(der: &[u8], ca_pem: &str) -> Result<PeerIdentity, String> {
+    let (_, cert) =
+        X509Certificate::from_der(der).map_err(|_| "invalid peer X.509 certificate".to_string())?;
+    if !cert.validity().is_valid() {
+        return Err("peer certificate is expired or not yet valid".to_string());
+    }
+
+    let ca_pems: Vec<_> = x509_parser::pem::Pem::iter_from_buffer(ca_pem.as_bytes())
+        .filter_map(Result::ok)
+        .collect();
+    let mut verified_by_ca = false;
+    for pem in &ca_pems {
+        if let Ok((_, ca)) = X509Certificate::from_der(&pem.contents)
+            && ca.validity().is_valid()
+            && cert.verify_signature(Some(ca.public_key())).is_ok()
+        {
+            verified_by_ca = true;
+            break;
+        }
+    }
+    if !verified_by_ca {
+        return Err("peer certificate signature not trusted by cluster CA".to_string());
+    }
+
+    let mut common_name = String::new();
+    let mut organizations = Vec::new();
+    for rdn in cert.subject().iter_rdn() {
+        for attr in rdn.iter() {
+            if attr.attr_type() == &x509_parser::oid_registry::OID_X509_COMMON_NAME
+                && let Ok(cn) = attr.as_str()
+            {
+                common_name = cn.to_string();
+            } else if attr.attr_type() == &x509_parser::oid_registry::OID_X509_ORGANIZATION_NAME
+                && let Ok(org) = attr.as_str()
+            {
+                organizations.push(org.to_string());
+            }
+        }
+    }
+
+    let mut dns_names = Vec::new();
+    for ext in cert.iter_extensions() {
+        match ext.parsed_extension() {
+            ParsedExtension::SubjectAlternativeName(san) => {
+                for gn in &san.general_names {
+                    if let GeneralName::DNSName(dns) = gn {
+                        dns_names.push((*dns).to_string());
+                    }
+                }
+            },
+            ParsedExtension::ExtendedKeyUsage(eku) if !eku.client_auth => {
+                return Err("peer certificate lacks ClientAuth extended key usage".to_string());
+            },
+            _ => {},
+        }
+    }
+
+    let identity = PeerIdentity {
+        common_name,
+        organizations,
+        dns_names,
+    };
+    if !is_authorized_proxy_peer(&identity) {
+        return Err(format!(
+            "peer identity (cn={:?}, org={:?}, dns={:?}) is not authorized for kubelet exec/log",
+            identity.common_name, identity.organizations, identity.dns_names
+        ));
+    }
+    Ok(identity)
+}
+
+fn is_authorized_proxy_peer(identity: &PeerIdentity) -> bool {
+    const ALLOWED_IDENTITIES: &[&str] = &[
+        "kube-apiserver",
+        "system:apiserver",
+        "kube-apiserver-kubelet-client",
+        "system:auth-proxy",
+        "front-proxy-client",
+    ];
+    if ALLOWED_IDENTITIES.contains(&identity.common_name.as_str())
+        || identity
+            .dns_names
+            .iter()
+            .any(|dns| ALLOWED_IDENTITIES.contains(&dns.as_str()))
+    {
+        return true;
+    }
+    identity.organizations.iter().any(|org| org == "Kubernetes")
+        && identity
+            .dns_names
+            .iter()
+            .any(|dns| dns == "kubernetes" || dns == "kubernetes.default.svc")
+}
+
 async fn handle_kubelet_h3_connection<T: Send + 'static>(
     mut controller: ServerH3Controller,
     quic_conn: T,
-    log_source: KubeletLogSource,
-    exec_source: KubeletExecSource,
+    verified_peer: Arc<OnceLock<PeerIdentity>>,
+    proxy_ctx: KubeletProxyContext,
 ) {
     let _keep_alive = quic_conn;
     while let Some(event) = controller.event_receiver_mut().recv().await {
@@ -567,8 +985,8 @@ async fn handle_kubelet_h3_connection<T: Send + 'static>(
         {
             tokio::spawn(handle_kubelet_h3_request(
                 incoming_headers,
-                log_source.clone(),
-                exec_source.clone(),
+                Arc::clone(&verified_peer),
+                proxy_ctx.clone(),
             ));
         }
     }
@@ -576,8 +994,8 @@ async fn handle_kubelet_h3_connection<T: Send + 'static>(
 
 async fn handle_kubelet_h3_request(
     headers: IncomingH3Headers,
-    log_source: KubeletLogSource,
-    exec_source: KubeletExecSource,
+    verified_peer: Arc<OnceLock<PeerIdentity>>,
+    proxy_ctx: KubeletProxyContext,
 ) {
     let IncomingH3Headers {
         headers: req_headers,
@@ -586,6 +1004,19 @@ async fn handle_kubelet_h3_request(
         ..
     } = headers;
 
+    if !verified_peer.get().is_some_and(is_authorized_proxy_peer) {
+        let _ = send
+            .send(OutboundFrame::Headers(
+                vec![Header::new(b":status", b"403")],
+                None,
+            ))
+            .await;
+        let _ = send
+            .send(OutboundFrame::Body(Vec::new().into(), true))
+            .await;
+        return;
+    }
+
     let path = req_headers
         .iter()
         .find(|h| h.name() == b":path")
@@ -593,11 +1024,11 @@ async fn handle_kubelet_h3_request(
         .unwrap_or_default();
 
     if path == "/pods/log/stream" {
-        handle_remote_log_stream(send, recv, log_source).await;
+        handle_remote_log_stream(send, recv, proxy_ctx).await;
         return;
     }
     if path == "/pods/exec/stream" {
-        handle_remote_exec_stream(send, recv, exec_source).await;
+        handle_remote_exec_stream(send, recv, proxy_ctx).await;
         return;
     }
 
@@ -611,8 +1042,8 @@ async fn handle_kubelet_h3_request(
     }
 
     let response_bytes = match path.as_str() {
-        "/pods/log" => handle_remote_log_rpc(&body, &log_source).await,
-        "/pods/exec" => handle_remote_exec_rpc(&body, &exec_source).await,
+        "/pods/log" => handle_remote_log_rpc(&body, &proxy_ctx).await,
+        "/pods/exec" => handle_remote_exec_rpc(&body, &proxy_ctx).await,
         _ => Vec::new(),
     };
 
@@ -635,7 +1066,7 @@ async fn handle_kubelet_h3_request(
 async fn handle_remote_log_stream(
     mut send: tokio_quiche::http3::driver::OutboundFrameSender,
     mut recv: tokio_quiche::http3::driver::InboundFrameStream,
-    log_source: KubeletLogSource,
+    proxy_ctx: KubeletProxyContext,
 ) {
     let mut body = Vec::new();
     while let Some(InboundFrame::Body(mut chunk, fin)) = recv.recv().await {
@@ -666,6 +1097,24 @@ async fn handle_remote_log_stream(
         .await;
         return;
     };
+    let auth_pod = match proxy_ctx.resolve_authorized_local_pod(&req.pod).await {
+        Ok(pod) => pod,
+        Err(ApiserverError::BadRequest { message }) => {
+            let _ =
+                send_log_stream_chunk(&mut send, &RemoteLogStreamChunk::BadRequest(message), true)
+                    .await;
+            return;
+        },
+        Err(err) => {
+            let _ = send_log_stream_chunk(
+                &mut send,
+                &RemoteLogStreamChunk::Internal(err.to_string()),
+                true,
+            )
+            .await;
+            return;
+        },
+    };
     let options = PodLogOptions {
         container: req.container,
         tail_lines: req.tail_lines,
@@ -676,7 +1125,11 @@ async fn handle_remote_log_stream(
         limit_bytes: req.limit_bytes,
     };
 
-    let mut rx = match log_source.stream_pod_log(&req.pod, &options).await {
+    let mut rx = match proxy_ctx
+        .log_source
+        .stream_pod_log(&auth_pod, &options)
+        .await
+    {
         Ok(rx) => rx,
         Err(ApiserverError::BadRequest { message }) => {
             let _ =
@@ -728,7 +1181,7 @@ async fn send_log_stream_chunk(
 async fn handle_remote_exec_stream(
     mut send: tokio_quiche::http3::driver::OutboundFrameSender,
     mut recv: tokio_quiche::http3::driver::InboundFrameStream,
-    exec_source: KubeletExecSource,
+    proxy_ctx: KubeletProxyContext,
 ) {
     if send
         .send(OutboundFrame::Headers(
@@ -757,8 +1210,19 @@ async fn handle_remote_exec_stream(
         line_buf.extend_from_slice(&chunk.copy_to_bytes(len));
     };
 
-    let (in_tx, mut out_rx) = match exec_source
-        .stream_exec_in_pod(&header.pod, &header.container, &header.command, header.tty)
+    let auth_pod = match proxy_ctx.resolve_authorized_local_pod(&header.pod).await {
+        Ok(pod) => pod,
+        Err(err) => {
+            let _ =
+                send_exec_stream_output(&mut send, &ExecStreamOutput::Error(err.to_string()), true)
+                    .await;
+            return;
+        },
+    };
+
+    let (in_tx, mut out_rx) = match proxy_ctx
+        .exec_source
+        .stream_exec_in_pod(&auth_pod, &header.container, &header.command, header.tty)
         .await
     {
         Ok(pair) => pair,
@@ -824,41 +1288,52 @@ async fn send_exec_stream_output(
         .map_err(|_| ())
 }
 
-async fn handle_remote_log_rpc(body: &[u8], log_source: &KubeletLogSource) -> Vec<u8> {
+async fn handle_remote_log_rpc(body: &[u8], proxy_ctx: &KubeletProxyContext) -> Vec<u8> {
     let resp = match serde_json::from_slice::<RemoteLogRequest>(body) {
-        Ok(req) => {
-            let options = PodLogOptions {
-                container: req.container,
-                tail_lines: req.tail_lines,
-                timestamps: req.timestamps,
-                since_seconds: req.since_seconds,
-                previous: req.previous,
-                follow: req.follow,
-                limit_bytes: req.limit_bytes,
-            };
-            match log_source.read_pod_log(&req.pod, &options).await {
-                Ok(logs) => RemoteLogResponse::Ok(logs),
-                Err(ApiserverError::BadRequest { message }) => {
-                    RemoteLogResponse::BadRequest(message)
-                },
-                Err(e) => RemoteLogResponse::Internal(e.to_string()),
-            }
+        Ok(req) => match proxy_ctx.resolve_authorized_local_pod(&req.pod).await {
+            Ok(auth_pod) => {
+                let options = PodLogOptions {
+                    container: req.container,
+                    tail_lines: req.tail_lines,
+                    timestamps: req.timestamps,
+                    since_seconds: req.since_seconds,
+                    previous: req.previous,
+                    follow: req.follow,
+                    limit_bytes: req.limit_bytes,
+                };
+                match proxy_ctx.log_source.read_pod_log(&auth_pod, &options).await {
+                    Ok(logs) => RemoteLogResponse::Ok(logs),
+                    Err(ApiserverError::BadRequest { message }) => {
+                        RemoteLogResponse::BadRequest(message)
+                    },
+                    Err(e) => RemoteLogResponse::Internal(e.to_string()),
+                }
+            },
+            Err(ApiserverError::BadRequest { message }) => RemoteLogResponse::BadRequest(message),
+            Err(e) => RemoteLogResponse::Internal(e.to_string()),
         },
         Err(e) => RemoteLogResponse::BadRequest(e.to_string()),
     };
     serde_json::to_vec(&resp).unwrap_or_default()
 }
 
-async fn handle_remote_exec_rpc(body: &[u8], exec_source: &KubeletExecSource) -> Vec<u8> {
+async fn handle_remote_exec_rpc(body: &[u8], proxy_ctx: &KubeletProxyContext) -> Vec<u8> {
     let resp = match serde_json::from_slice::<RemoteExecRequest>(body) {
-        Ok(req) => match exec_source
-            .exec_in_pod(&req.pod, &req.container, &req.command)
-            .await
-        {
-            Ok(res) => RemoteExecResponse::Ok {
-                exit_code: res.exit_code,
-                stdout: res.stdout,
-                stderr: res.stderr,
+        Ok(req) => match proxy_ctx.resolve_authorized_local_pod(&req.pod).await {
+            Ok(auth_pod) => match proxy_ctx
+                .exec_source
+                .exec_in_pod(&auth_pod, &req.container, &req.command)
+                .await
+            {
+                Ok(res) => RemoteExecResponse::Ok {
+                    exit_code: res.exit_code,
+                    stdout: res.stdout,
+                    stderr: res.stderr,
+                },
+                Err(ApiserverError::BadRequest { message }) => {
+                    RemoteExecResponse::BadRequest(message)
+                },
+                Err(e) => RemoteExecResponse::Internal(e.to_string()),
             },
             Err(ApiserverError::BadRequest { message }) => RemoteExecResponse::BadRequest(message),
             Err(e) => RemoteExecResponse::Internal(e.to_string()),
