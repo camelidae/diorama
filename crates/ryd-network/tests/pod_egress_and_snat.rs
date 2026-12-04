@@ -440,12 +440,12 @@ fn test_martian_drop_installed_and_route_localnet_not_enabled_on_external_interf
     ensure_martian_drop_with_backend_and_executor(MasqueradeBackend::Nftables, &nft_executor)
         .expect("install nftables martian drop");
     assert!(nft_executor.has_nft_martian_drop_rules());
-    assert_eq!(nft_executor.nft_martian_drop_rule_count(), 2);
+    assert_eq!(nft_executor.nft_martian_drop_rule_count(), 3);
 
     // Idempotent on repeated calls
     ensure_martian_drop_with_backend_and_executor(MasqueradeBackend::Nftables, &nft_executor)
         .expect("idempotent nftables martian drop");
-    assert_eq!(nft_executor.nft_martian_drop_rule_count(), 2);
+    assert_eq!(nft_executor.nft_martian_drop_rule_count(), 3);
 
     let nft_logs = nft_executor.command_log.lock().unwrap();
     assert!(
@@ -453,11 +453,29 @@ fn test_martian_drop_installed_and_route_localnet_not_enabled_on_external_interf
             .iter()
             .any(|cmd| cmd.contains(&format!("add table ip {DEFAULT_NFT_FILTER_TABLE}")))
     );
-    assert!(nft_logs.iter().any(|cmd| {
-        cmd.contains(&format!("add rule ip {DEFAULT_NFT_FILTER_TABLE} input"))
-            && cmd.contains("iifname != \"lo\"")
-            && cmd.contains(&format!("ip daddr {LOOPBACK_CIDR}"))
-            && cmd.contains("ct status != dnat")
-            && cmd.contains("drop")
-    }));
+    let return_idx = nft_logs
+        .iter()
+        .position(|cmd| {
+            cmd.contains(&format!("add rule ip {DEFAULT_NFT_FILTER_TABLE} input"))
+                && cmd.contains("iifname != \"lo\"")
+                && cmd.contains(&format!("ip daddr {LOOPBACK_CIDR}"))
+                && cmd.contains("ct status dnat return")
+        })
+        .expect("nftables martian dst dnat return rule");
+    let drop_idx = nft_logs
+        .iter()
+        .position(|cmd| {
+            cmd.contains(&format!("add rule ip {DEFAULT_NFT_FILTER_TABLE} input"))
+                && cmd.contains("iifname != \"lo\"")
+                && cmd.contains(&format!("ip daddr {LOOPBACK_CIDR} drop"))
+        })
+        .expect("nftables martian dst drop rule");
+    assert!(
+        return_idx < drop_idx,
+        "ct status dnat return rule must precede drop rule"
+    );
+    assert!(
+        !nft_logs.iter().any(|cmd| cmd.contains("ct status != dnat")),
+        "must not use ct status != dnat bitmask comparison"
+    );
 }

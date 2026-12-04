@@ -568,6 +568,42 @@ fn ensure_iptables_martian_drop(executor: &dyn CommandExecutor) -> Result<(), Ne
     Ok(())
 }
 
+fn ensure_nft_filter_input_rule(
+    chain_stdout: &str,
+    match_expr: &str,
+    expr_args: &[&str],
+    comment_arg: &str,
+    label: &str,
+    executor: &dyn CommandExecutor,
+) -> Result<(), NetworkError> {
+    if chain_stdout.contains(match_expr) {
+        return Ok(());
+    }
+    let mut rule_args = vec![
+        "add",
+        "rule",
+        "ip",
+        DEFAULT_NFT_FILTER_TABLE,
+        "input",
+        "iifname",
+        "!=",
+        "\"lo\"",
+    ];
+    rule_args.extend_from_slice(expr_args);
+    rule_args.extend_from_slice(&["comment", comment_arg]);
+    let add_res = executor
+        .run("nft", &rule_args)
+        .map_err(|e| NetworkError::MasqueradeError {
+            reason: format!("failed to add nft {label} rule: {e}"),
+        })?;
+    if !add_res.success {
+        return Err(NetworkError::MasqueradeError {
+            reason: format!("nft add {label} rule failed: {}", add_res.stderr),
+        });
+    }
+    Ok(())
+}
+
 fn ensure_nftables_martian_drop(executor: &dyn CommandExecutor) -> Result<(), NetworkError> {
     ensure_nft_object(
         &["list", "table", "ip", DEFAULT_NFT_FILTER_TABLE],
@@ -598,71 +634,43 @@ fn ensure_nftables_martian_drop(executor: &dyn CommandExecutor) -> Result<(), Ne
         })?;
 
     let comment_arg = format!("\"{MARTIAN_DROP_COMMENT}\"");
-    let dst_match = format!("ip daddr {LOOPBACK_CIDR}");
-    if !chain_out.stdout.contains(&dst_match) {
-        let add_dst_args = [
-            "add",
-            "rule",
-            "ip",
-            DEFAULT_NFT_FILTER_TABLE,
-            "input",
-            "iifname",
-            "!=",
-            "\"lo\"",
+    let dst_return_match = format!("ip daddr {LOOPBACK_CIDR} ct status dnat return");
+    ensure_nft_filter_input_rule(
+        &chain_out.stdout,
+        &dst_return_match,
+        &[
             "ip",
             "daddr",
             LOOPBACK_CIDR,
             "ct",
             "status",
-            "!=",
             "dnat",
-            "drop",
-            "comment",
-            &comment_arg,
-        ];
-        let add_res =
-            executor
-                .run("nft", &add_dst_args)
-                .map_err(|e| NetworkError::MasqueradeError {
-                    reason: format!("failed to add nft martian dst drop rule: {e}"),
-                })?;
-        if !add_res.success {
-            return Err(NetworkError::MasqueradeError {
-                reason: format!("nft add martian dst drop rule failed: {}", add_res.stderr),
-            });
-        }
-    }
+            "return",
+        ],
+        &comment_arg,
+        "martian dst dnat return",
+        executor,
+    )?;
+
+    let dst_drop_match = format!("ip daddr {LOOPBACK_CIDR} drop");
+    ensure_nft_filter_input_rule(
+        &chain_out.stdout,
+        &dst_drop_match,
+        &["ip", "daddr", LOOPBACK_CIDR, "drop"],
+        &comment_arg,
+        "martian dst drop",
+        executor,
+    )?;
 
     let src_match = format!("ip saddr {LOOPBACK_CIDR}");
-    if !chain_out.stdout.contains(&src_match) {
-        let add_src_args = [
-            "add",
-            "rule",
-            "ip",
-            DEFAULT_NFT_FILTER_TABLE,
-            "input",
-            "iifname",
-            "!=",
-            "\"lo\"",
-            "ip",
-            "saddr",
-            LOOPBACK_CIDR,
-            "drop",
-            "comment",
-            &comment_arg,
-        ];
-        let add_res =
-            executor
-                .run("nft", &add_src_args)
-                .map_err(|e| NetworkError::MasqueradeError {
-                    reason: format!("failed to add nft martian src drop rule: {e}"),
-                })?;
-        if !add_res.success {
-            return Err(NetworkError::MasqueradeError {
-                reason: format!("nft add martian src drop rule failed: {}", add_res.stderr),
-            });
-        }
-    }
+    ensure_nft_filter_input_rule(
+        &chain_out.stdout,
+        &src_match,
+        &["ip", "saddr", LOOPBACK_CIDR, "drop"],
+        &comment_arg,
+        "martian src drop",
+        executor,
+    )?;
 
     tracing::debug!(
         component = "network",
@@ -968,9 +976,14 @@ impl MockCommandExecutor {
     #[must_use]
     pub fn has_nft_martian_drop_rules(&self) -> bool {
         let rules = self.nft_rules.lock().unwrap();
-        let has_dst = rules.iter().any(|r| {
+        let return_idx = rules.iter().position(|r| {
             r.contains(MARTIAN_DROP_COMMENT)
-                && r.contains(&format!("ip daddr {LOOPBACK_CIDR}"))
+                && r.contains(&format!("ip daddr {LOOPBACK_CIDR} ct status dnat return"))
+                && r.contains("iifname != \"lo\"")
+        });
+        let drop_idx = rules.iter().position(|r| {
+            r.contains(MARTIAN_DROP_COMMENT)
+                && r.contains(&format!("ip daddr {LOOPBACK_CIDR} drop"))
                 && r.contains("iifname != \"lo\"")
         });
         let has_src = rules.iter().any(|r| {
@@ -978,7 +991,7 @@ impl MockCommandExecutor {
                 && r.contains(&format!("ip saddr {LOOPBACK_CIDR}"))
                 && r.contains("iifname != \"lo\"")
         });
-        has_dst && has_src
+        matches!((return_idx, drop_idx), (Some(ret), Some(drp)) if ret < drp) && has_src
     }
 
     #[must_use]

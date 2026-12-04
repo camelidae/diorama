@@ -245,14 +245,6 @@ impl IptablesDataplane {
         rules: &[IptablesRule],
         executor: &dyn CommandExecutor,
     ) -> Result<(), ProxyError> {
-        // Pod traffic DNATed to the loopback apiserver is otherwise dropped; only enable
-        // route_localnet on internal pod interfaces and ensure martian drops on non-lo.
-        let _ = ryd_network::ensure_route_localnet();
-        let _ = ryd_network::ensure_martian_drop_with_backend_and_executor(
-            ryd_network::MasqueradeBackend::IpTables,
-            executor,
-        );
-
         // Probe packet filter availability first
         let probe = executor
             .run("iptables", &["-t", "nat", "-S"])
@@ -266,6 +258,18 @@ impl IptablesDataplane {
                 reason: probe.stderr,
             });
         }
+
+        // Pod traffic DNATed to the loopback apiserver is otherwise dropped; only enable
+        // route_localnet on internal pod interfaces and ensure martian drops on non-lo.
+        let _ = ryd_network::ensure_route_localnet();
+        ryd_network::ensure_martian_drop_with_backend_and_executor(
+            ryd_network::MasqueradeBackend::IpTables,
+            executor,
+        )
+        .map_err(|e| ProxyError::CommandExecutionFailed {
+            command: "ensure_martian_drop (iptables)".to_string(),
+            reason: e.to_string(),
+        })?;
 
         // Ensure base chains exist
         let _ = executor.run("iptables", &["-t", "nat", "-N", "KUBE-SERVICES"]);
@@ -938,14 +942,6 @@ impl NftablesDataplane {
         rules: &[NftablesRule],
         executor: &dyn CommandExecutor,
     ) -> Result<(), ProxyError> {
-        // Pod traffic DNATed to the loopback apiserver is otherwise dropped; only enable
-        // route_localnet on internal pod interfaces and ensure martian drops on non-lo.
-        let _ = ryd_network::ensure_route_localnet();
-        let _ = ryd_network::ensure_martian_drop_with_backend_and_executor(
-            ryd_network::MasqueradeBackend::Nftables,
-            executor,
-        );
-
         // Probe packet filter availability first
         let probe = executor.run("nft", &["list", "tables"]).map_err(|e| {
             ProxyError::CommandExecutionFailed {
@@ -959,6 +955,18 @@ impl NftablesDataplane {
                 reason: probe.stderr,
             });
         }
+
+        // Pod traffic DNATed to the loopback apiserver is otherwise dropped; only enable
+        // route_localnet on internal pod interfaces and ensure martian drops on non-lo.
+        let _ = ryd_network::ensure_route_localnet();
+        ryd_network::ensure_martian_drop_with_backend_and_executor(
+            ryd_network::MasqueradeBackend::Nftables,
+            executor,
+        )
+        .map_err(|e| ProxyError::CommandExecutionFailed {
+            command: "ensure_martian_drop (nftables)".to_string(),
+            reason: e.to_string(),
+        })?;
 
         // Ensure table and base chains exist
         let _ = executor.run("nft", &["add", "table", "ip", "kube-proxy"]);
