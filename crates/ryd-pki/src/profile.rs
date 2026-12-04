@@ -17,6 +17,13 @@ pub enum Component {
 
 #[allow(clippy::too_many_lines)]
 pub fn profile(component: Component) -> CertificateParams {
+    let mut params = base_profile(component);
+    crate::apply_validity(&mut params, crate::LEAF_VALIDITY_SECS);
+    params
+}
+
+#[allow(clippy::too_many_lines)]
+fn base_profile(component: Component) -> CertificateParams {
     match component {
         Component::Apiserver => {
             let mut params = CertificateParams::new(vec!["kube-apiserver".to_string()]).unwrap();
@@ -89,6 +96,9 @@ pub fn profile(component: Component) -> CertificateParams {
                 ExtendedKeyUsagePurpose::ServerAuth,
                 ExtendedKeyUsagePurpose::ClientAuth,
             ];
+            params
+                .distinguished_name
+                .push(rcgen::DnType::CommonName, "kubernetes-admin");
             params
                 .distinguished_name
                 .push(rcgen::DnType::OrganizationName, "system:masters");
