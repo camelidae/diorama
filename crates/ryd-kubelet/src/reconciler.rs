@@ -871,13 +871,277 @@ fn pod_name(pod: &Value) -> &str {
         .unwrap_or("unknown")
 }
 
+/// Validates that `segment` is a single RFC 1123 DNS-safe path segment
+/// (`[a-z0-9]([-a-z0-9]*[a-z0-9])?`, 1..=63 bytes).
+fn is_valid_dns_segment(segment: &str) -> bool {
+    if segment.is_empty() || segment.len() > 63 {
+        return false;
+    }
+    let bytes = segment.as_bytes();
+    let is_alnum = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit();
+    if !is_alnum(bytes[0]) || !is_alnum(bytes[bytes.len() - 1]) {
+        return false;
+    }
+    bytes.iter().all(|b| is_alnum(*b) || *b == b'-')
+}
+
+fn validate_dns_segment<'a>(field: &str, value: &'a str) -> Result<&'a str, KubeletError> {
+    if is_valid_dns_segment(value) {
+        Ok(value)
+    } else {
+        Err(KubeletError::InvalidConfiguration {
+            field: field.to_string(),
+            reason: format!(
+                "{field} {value:?} must be a single DNS-safe path segment ([a-z0-9]([-a-z0-9]*[a-z0-9])?)"
+            ),
+        })
+    }
+}
+
+fn validate_plugin_segment(plugin_name: &str) -> Result<&str, KubeletError> {
+    let valid = !plugin_name.is_empty()
+        && plugin_name != "."
+        && plugin_name != ".."
+        && !plugin_name.contains(['/', '\\', '\0'])
+        && plugin_name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~'));
+    if valid {
+        Ok(plugin_name)
+    } else {
+        Err(KubeletError::InvalidConfiguration {
+            field: "volume.plugin".to_string(),
+            reason: format!("invalid volume plugin segment {plugin_name:?}"),
+        })
+    }
+}
+
+/// Ensures `<root>/pods/<uid>` exists and is strictly confined inside the
+/// canonical `<root>/pods` directory without following symlinks.
+fn ensure_confined_pod_dir(root: &Path, uid: &str) -> Result<PathBuf, KubeletError> {
+    validate_dns_segment("metadata.uid", uid)?;
+    let pods_root = root.join("pods");
+    std::fs::create_dir_all(&pods_root).map_err(|e| KubeletError::PodReconciliationFailed {
+        pod: uid.to_string(),
+        reason: format!("failed to create pods root {}: {e}", pods_root.display()),
+    })?;
+    let canon_pods =
+        std::fs::canonicalize(&pods_root).map_err(|e| KubeletError::PodReconciliationFailed {
+            pod: uid.to_string(),
+            reason: format!(
+                "failed to canonicalize pods root {}: {e}",
+                pods_root.display()
+            ),
+        })?;
+    let pod_dir = pods_root.join(uid);
+    match std::fs::symlink_metadata(&pod_dir) {
+        Ok(meta) => {
+            if meta.file_type().is_symlink() || !meta.is_dir() {
+                return Err(KubeletError::PodReconciliationFailed {
+                    pod: uid.to_string(),
+                    reason: format!(
+                        "pod directory {} must not be a symlink or non-directory",
+                        pod_dir.display()
+                    ),
+                });
+            }
+        },
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            if let Err(ce) = std::fs::create_dir(&pod_dir)
+                && ce.kind() != std::io::ErrorKind::AlreadyExists
+            {
+                return Err(KubeletError::PodReconciliationFailed {
+                    pod: uid.to_string(),
+                    reason: format!("failed to create pod directory {}: {ce}", pod_dir.display()),
+                });
+            }
+        },
+        Err(e) => {
+            return Err(KubeletError::PodReconciliationFailed {
+                pod: uid.to_string(),
+                reason: format!("failed to stat pod directory {}: {e}", pod_dir.display()),
+            });
+        },
+    }
+    let canon_pod =
+        std::fs::canonicalize(&pod_dir).map_err(|e| KubeletError::PodReconciliationFailed {
+            pod: uid.to_string(),
+            reason: format!(
+                "failed to canonicalize pod directory {}: {e}",
+                pod_dir.display()
+            ),
+        })?;
+    if !canon_pod.starts_with(&canon_pods) || canon_pod == canon_pods {
+        return Err(KubeletError::PodReconciliationFailed {
+            pod: uid.to_string(),
+            reason: format!(
+                "pod directory {} escapes pods root {}",
+                canon_pod.display(),
+                canon_pods.display()
+            ),
+        });
+    }
+    Ok(canon_pod)
+}
+
+/// Walks `segments` beneath `<root>/pods/<uid>`, rejecting any symlink
+/// component and verifying the canonical result stays strictly under `pod_dir`.
+fn resolve_confined_pod_subpath(
+    root: &Path,
+    uid: &str,
+    segments: &[&str],
+    create: bool,
+) -> Result<PathBuf, KubeletError> {
+    let pod_dir = ensure_confined_pod_dir(root, uid)?;
+    let mut cur = pod_dir.clone();
+    for seg in segments {
+        if seg.is_empty() || *seg == "." || *seg == ".." || seg.contains(['/', '\\', '\0']) {
+            return Err(KubeletError::InvalidConfiguration {
+                field: "pod.path".to_string(),
+                reason: format!("invalid path segment {seg:?}"),
+            });
+        }
+        cur.push(seg);
+        match std::fs::symlink_metadata(&cur) {
+            Ok(meta) => {
+                if meta.file_type().is_symlink() {
+                    return Err(KubeletError::PodReconciliationFailed {
+                        pod: uid.to_string(),
+                        reason: format!("refusing symlink component {}", cur.display()),
+                    });
+                }
+            },
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                if create
+                    && let Err(ce) = std::fs::create_dir(&cur)
+                    && ce.kind() != std::io::ErrorKind::AlreadyExists
+                {
+                    return Err(KubeletError::PodReconciliationFailed {
+                        pod: uid.to_string(),
+                        reason: format!("failed to create directory {}: {ce}", cur.display()),
+                    });
+                }
+            },
+            Err(e) => {
+                return Err(KubeletError::PodReconciliationFailed {
+                    pod: uid.to_string(),
+                    reason: format!("failed to stat {}: {e}", cur.display()),
+                });
+            },
+        }
+    }
+    if cur.exists() {
+        let canon =
+            std::fs::canonicalize(&cur).map_err(|e| KubeletError::PodReconciliationFailed {
+                pod: uid.to_string(),
+                reason: format!("failed to canonicalize {}: {e}", cur.display()),
+            })?;
+        if !canon.starts_with(&pod_dir) {
+            return Err(KubeletError::PodReconciliationFailed {
+                pod: uid.to_string(),
+                reason: format!(
+                    "path {} escapes pod directory {}",
+                    canon.display(),
+                    pod_dir.display()
+                ),
+            });
+        }
+        return Ok(canon);
+    }
+    Ok(cur)
+}
+
+/// Validates segments and checks confinement for any existing prefix under
+/// `<root>/pods/<uid>` without creating missing directories.
+fn check_confined_pod_subpath(
+    root: &Path,
+    uid: &str,
+    segments: &[&str],
+) -> Result<PathBuf, KubeletError> {
+    validate_dns_segment("metadata.uid", uid)?;
+    let pods_root = root.join("pods");
+    let pod_dir = pods_root.join(uid);
+    let mut cur = pod_dir.clone();
+    for seg in segments {
+        if seg.is_empty() || *seg == "." || *seg == ".." || seg.contains(['/', '\\', '\0']) {
+            return Err(KubeletError::InvalidConfiguration {
+                field: "pod.path".to_string(),
+                reason: format!("invalid path segment {seg:?}"),
+            });
+        }
+        cur.push(seg);
+    }
+    if !pod_dir.exists() {
+        return Ok(cur);
+    }
+    let canon_pods =
+        std::fs::canonicalize(&pods_root).map_err(|e| KubeletError::PodReconciliationFailed {
+            pod: uid.to_string(),
+            reason: format!(
+                "failed to canonicalize pods root {}: {e}",
+                pods_root.display()
+            ),
+        })?;
+    if let Ok(meta) = std::fs::symlink_metadata(&pod_dir)
+        && (meta.file_type().is_symlink() || !meta.is_dir())
+    {
+        return Err(KubeletError::PodReconciliationFailed {
+            pod: uid.to_string(),
+            reason: format!("pod directory {} must not be a symlink", pod_dir.display()),
+        });
+    }
+    let canon_pod =
+        std::fs::canonicalize(&pod_dir).map_err(|e| KubeletError::PodReconciliationFailed {
+            pod: uid.to_string(),
+            reason: format!(
+                "failed to canonicalize pod directory {}: {e}",
+                pod_dir.display()
+            ),
+        })?;
+    if !canon_pod.starts_with(&canon_pods) || canon_pod == canon_pods {
+        return Err(KubeletError::PodReconciliationFailed {
+            pod: uid.to_string(),
+            reason: format!("pod directory {} escapes pods root", canon_pod.display()),
+        });
+    }
+    let mut walk = canon_pod.clone();
+    for seg in segments {
+        walk.push(seg);
+        if let Ok(meta) = std::fs::symlink_metadata(&walk)
+            && meta.file_type().is_symlink()
+        {
+            return Err(KubeletError::PodReconciliationFailed {
+                pod: uid.to_string(),
+                reason: format!("refusing symlink component {}", walk.display()),
+            });
+        }
+    }
+    if walk.exists() {
+        let canon =
+            std::fs::canonicalize(&walk).map_err(|e| KubeletError::PodReconciliationFailed {
+                pod: uid.to_string(),
+                reason: format!("failed to canonicalize {}: {e}", walk.display()),
+            })?;
+        if !canon.starts_with(&canon_pod) {
+            return Err(KubeletError::PodReconciliationFailed {
+                pod: uid.to_string(),
+                reason: format!("path {} escapes pod directory", canon.display()),
+            });
+        }
+        return Ok(canon);
+    }
+    Ok(walk)
+}
+
 fn pod_uid(pod: &Value) -> Result<&str, KubeletError> {
-    pod.pointer("/metadata/uid")
+    let uid = pod
+        .pointer("/metadata/uid")
         .and_then(Value::as_str)
         .ok_or_else(|| KubeletError::PodReconciliationFailed {
             pod: pod_name(pod).to_string(),
             reason: "pod missing metadata.uid".to_string(),
-        })
+        })?;
+    validate_dns_segment("metadata.uid", uid)
 }
 
 fn uid_filter(pod_uid: &str) -> cri::PodSandboxFilter {
@@ -1734,54 +1998,43 @@ fn resolve_volume_host_path(
     vol: &Value,
     vol_name: &str,
     sub_path: &str,
-) -> Option<PathBuf> {
-    let mut base = if vol.get("secret").is_some() {
-        root.join("pods")
-            .join(uid)
-            .join("volumes")
-            .join("kubernetes.io~secret")
-            .join(vol_name)
+) -> Result<Option<PathBuf>, KubeletError> {
+    validate_dns_segment("metadata.uid", uid)?;
+    validate_dns_segment("spec.volumes[].name", vol_name)?;
+    let plugin = if vol.get("secret").is_some() {
+        Some("kubernetes.io~secret")
     } else if vol.get("configMap").is_some() {
-        root.join("pods")
-            .join(uid)
-            .join("volumes")
-            .join("kubernetes.io~configmap")
-            .join(vol_name)
+        Some("kubernetes.io~configmap")
     } else if vol.get("downwardAPI").is_some() {
-        root.join("pods")
-            .join(uid)
-            .join("volumes")
-            .join("kubernetes.io~downward-api")
-            .join(vol_name)
+        Some("kubernetes.io~downward-api")
     } else if vol.get("projected").is_some() {
-        root.join("pods")
-            .join(uid)
-            .join("volumes")
-            .join("kubernetes.io~projected")
-            .join(vol_name)
+        Some("kubernetes.io~projected")
     } else if vol.get("emptyDir").is_some() {
-        root.join("pods")
-            .join(uid)
-            .join("volumes")
-            .join("kubernetes.io~empty-dir")
-            .join(vol_name)
+        Some("kubernetes.io~empty-dir")
     } else if vol.get("image").is_some() {
-        root.join("pods")
-            .join(uid)
-            .join("volumes")
-            .join("kubernetes.io~image")
-            .join(vol_name)
+        Some("kubernetes.io~image")
+    } else {
+        None
+    };
+
+    let mut base = if let Some(plugin_name) = plugin {
+        check_confined_pod_subpath(root, uid, &["volumes", plugin_name, vol_name])?
     } else if vol.get("persistentVolumeClaim").is_some() {
-        let pvc_vol_path = root
-            .join("pods")
-            .join(uid)
-            .join("volumes")
-            .join("kubernetes.io~persistent-volume-claim")
-            .join(vol_name);
+        let parent = check_confined_pod_subpath(
+            root,
+            uid,
+            &["volumes", "kubernetes.io~persistent-volume-claim"],
+        )?;
+        let pvc_vol_path = parent.join(vol_name);
         std::fs::canonicalize(&pvc_vol_path).unwrap_or(pvc_vol_path)
     } else {
-        let hp = vol.get("hostPath")?;
-        PathBuf::from(hp.get("path")?.as_str()?)
+        let Some(hp) = vol.get("hostPath") else {
+            return Ok(None);
+        };
+        let Some(path_str) = hp.get("path").and_then(Value::as_str) else {
+            return Ok(None);
+        };
+        PathBuf::from(path_str)
     };
     if !sub_path.is_empty() {
         base.push(sub_path);
@@ -1792,7 +2045,7 @@ fn resolve_volume_host_path(
             let _ = std::fs::create_dir_all(&base);
         }
     }
-    Some(base)
+    Ok(Some(base))
 }
 
 fn validate_sub_path(sub_path: &str) -> Result<(), KubeletError> {
@@ -1881,6 +2134,12 @@ fn format_host_aliases(host_aliases: &[Value]) -> String {
 fn generate_etc_hosts(pod_dir: &Path, pod: &Value, pod_ip: &str) -> std::io::Result<()> {
     let content = generate_etc_hosts_content(pod, pod_ip);
     let hosts_path = pod_dir.join("etc-hosts");
+    if std::fs::symlink_metadata(&hosts_path).is_ok_and(|m| m.file_type().is_symlink()) {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "etc-hosts must not be a symlink",
+        ));
+    }
     std::fs::write(&hosts_path, content)?;
     #[cfg(unix)]
     {
@@ -1972,7 +2231,7 @@ fn build_container_mounts(
                 || vm.get("readOnly").and_then(Value::as_bool).unwrap_or(false);
 
             if let Some(host_path) =
-                resolve_volume_host_path(root, uid, vol, vol_name, &resolved_sub_path)
+                resolve_volume_host_path(root, uid, vol, vol_name, &resolved_sub_path)?
             {
                 mounts.push(cri::Mount {
                     container_path: mount_path.to_string(),
@@ -1996,7 +2255,7 @@ fn build_container_mounts(
         })
     }) || mounts.iter().any(|m| m.container_path == "/etc/hosts");
     if !host_network && !has_custom_etc_hosts {
-        let host_etc_hosts = root.join("pods").join(uid).join("etc-hosts");
+        let host_etc_hosts = check_confined_pod_subpath(root, uid, &["etc-hosts"])?;
         if host_etc_hosts.exists() {
             mounts.push(cri::Mount {
                 container_path: "/etc/hosts".to_string(),
@@ -2007,43 +2266,57 @@ fn build_container_mounts(
         }
     }
 
-    attach_termination_log(&mut mounts, root, uid, container);
+    attach_termination_log(&mut mounts, root, uid, container)?;
 
     Ok(mounts)
 }
 
-fn attach_termination_log(mounts: &mut Vec<cri::Mount>, root: &Path, uid: &str, container: &Value) {
+fn attach_termination_log(
+    mounts: &mut Vec<cri::Mount>,
+    root: &Path,
+    uid: &str,
+    container: &Value,
+) -> Result<(), KubeletError> {
     let c_name = container
         .get("name")
         .and_then(Value::as_str)
         .unwrap_or("container");
+    validate_dns_segment("container.name", c_name)?;
     let term_path = container
         .get("terminationMessagePath")
         .and_then(Value::as_str)
         .unwrap_or("/dev/termination-log");
     if term_path.is_empty() || mounts.iter().any(|m| m.container_path == term_path) {
-        return;
+        return Ok(());
     }
-    let term_host_file = root
-        .join("pods")
-        .join(uid)
-        .join("containers")
-        .join(c_name)
-        .join("termination-log");
-    if let Some(parent) = term_host_file.parent() {
-        let _ = std::fs::create_dir_all(parent);
+    let container_dir = check_confined_pod_subpath(root, uid, &["containers", c_name])?;
+    let term_host_file = container_dir.join("termination-log");
+    if std::fs::symlink_metadata(&term_host_file).is_ok_and(|m| m.file_type().is_symlink()) {
+        return Err(KubeletError::PodReconciliationFailed {
+            pod: uid.to_string(),
+            reason: format!(
+                "refusing symlink termination log {}",
+                term_host_file.display()
+            ),
+        });
     }
-    if !term_host_file.exists() {
-        let _ = std::fs::OpenOptions::new()
-            .create(true)
-            .truncate(true)
-            .write(true)
-            .open(&term_host_file);
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(&term_host_file, std::fs::Permissions::from_mode(0o666));
+    if std::fs::create_dir_all(&container_dir).is_ok() {
+        let container_dir =
+            resolve_confined_pod_subpath(root, uid, &["containers", c_name], false)?;
+        let confined_file = container_dir.join("termination-log");
+        if !confined_file.exists() {
+            let _ = std::fs::OpenOptions::new()
+                .create(true)
+                .truncate(true)
+                .write(true)
+                .open(&confined_file);
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ =
+                std::fs::set_permissions(&confined_file, std::fs::Permissions::from_mode(0o666));
+        }
     }
     mounts.push(cri::Mount {
         container_path: term_path.to_string(),
@@ -2051,6 +2324,7 @@ fn attach_termination_log(mounts: &mut Vec<cri::Mount>, root: &Path, uid: &str, 
         readonly: false,
         ..cri::Mount::default()
     });
+    Ok(())
 }
 
 /// Maps pod and container `securityContext` onto the CRI security context.
@@ -2733,6 +3007,32 @@ impl PodReconciler {
         self.runtime.provider_name()
     }
 
+    pub(crate) fn try_get_pod_volume_dir(
+        &self,
+        pod_uid: &str,
+        plugin_name: &str,
+        volume_name: &str,
+        create: bool,
+    ) -> Result<PathBuf, KubeletError> {
+        validate_dns_segment("metadata.uid", pod_uid)?;
+        validate_plugin_segment(plugin_name)?;
+        validate_dns_segment("spec.volumes[].name", volume_name)?;
+        if create {
+            resolve_confined_pod_subpath(
+                &self.root_dir,
+                pod_uid,
+                &["volumes", plugin_name, volume_name],
+                true,
+            )
+        } else {
+            check_confined_pod_subpath(
+                &self.root_dir,
+                pod_uid,
+                &["volumes", plugin_name, volume_name],
+            )
+        }
+    }
+
     #[must_use]
     pub fn get_pod_volume_dir(
         &self,
@@ -2740,6 +3040,18 @@ impl PodReconciler {
         plugin_name: &str,
         volume_name: &str,
     ) -> PathBuf {
+        assert!(
+            is_valid_dns_segment(pod_uid_or_name),
+            "invalid pod uid/name segment: {pod_uid_or_name:?}"
+        );
+        assert!(
+            validate_plugin_segment(plugin_name).is_ok(),
+            "invalid volume plugin segment: {plugin_name:?}"
+        );
+        assert!(
+            is_valid_dns_segment(volume_name),
+            "invalid volume name segment: {volume_name:?}"
+        );
         self.root_dir
             .join("pods")
             .join(pod_uid_or_name)
@@ -4047,7 +4359,11 @@ impl PodReconciler {
             for sandbox_id in sandbox_ids {
                 self.remove_sandbox_tree(sandbox_id).await?;
             }
-            crate::workload::unmount_tmpfs_under(&self.root_dir.join("pods").join(uid));
+            if is_valid_dns_segment(uid)
+                && let Ok(pod_dir) = check_confined_pod_subpath(&self.root_dir, uid, &[])
+            {
+                crate::workload::unmount_tmpfs_under(&pod_dir);
+            }
             eprintln!("removed sandbox of deleted pod {uid}");
         }
         Ok(orphaned.len())
@@ -4950,9 +5266,12 @@ impl PodReconciler {
             .and_then(Value::as_bool)
             .unwrap_or(false);
         if !host_network {
-            let pod_dir = self.root_dir.join("pods").join(pod_uid(enriched)?);
-            let effective_ip = pod_ip.unwrap_or("");
-            let _ = generate_etc_hosts(&pod_dir, enriched, effective_ip);
+            let uid = pod_uid(enriched)?;
+            let _ = check_confined_pod_subpath(&self.root_dir, uid, &[])?;
+            if let Ok(pod_dir) = ensure_confined_pod_dir(&self.root_dir, uid) {
+                let effective_ip = pod_ip.unwrap_or("");
+                let _ = generate_etc_hosts(&pod_dir, enriched, effective_ip);
+            }
         }
         Ok(())
     }
@@ -5394,17 +5713,30 @@ impl PodReconciler {
         pod: &Value,
         statuses: &mut [cri::ContainerStatus],
     ) {
-        let uid = pod_uid(pod).unwrap_or("");
-        let pod_dir = self.root_dir.join("pods").join(uid);
+        let Ok(uid) = pod_uid(pod) else {
+            return;
+        };
+        let Ok(pod_dir) = check_confined_pod_subpath(&self.root_dir, uid, &[]) else {
+            return;
+        };
         for s in statuses {
             if s.state != cri::ContainerState::ContainerExited as i32 {
                 continue;
             }
             let c_name = s.metadata.as_ref().map_or("", |m| m.name.as_str());
-            let term_file = pod_dir
-                .join("containers")
-                .join(c_name)
-                .join("termination-log");
+            if !is_valid_dns_segment(c_name) {
+                continue;
+            }
+            let Ok(c_dir) =
+                check_confined_pod_subpath(&self.root_dir, uid, &["containers", c_name])
+            else {
+                continue;
+            };
+            let term_file = c_dir.join("termination-log");
+            if std::fs::symlink_metadata(&term_file).is_ok_and(|m| m.file_type().is_symlink()) {
+                continue;
+            }
+            let _ = &pod_dir;
             if let Some(msg) = Self::read_termination_log_file(&term_file) {
                 s.message = msg;
                 continue;
@@ -6464,22 +6796,16 @@ impl PodReconciler {
         vol: &Value,
     ) -> Result<(), KubeletError> {
         let vol_name = vol.get("name").and_then(Value::as_str).unwrap_or("unnamed");
+        validate_dns_segment("metadata.uid", pod_uid)?;
+        validate_dns_segment("spec.volumes[].name", vol_name)?;
         let is_running = pod.pointer("/status/phase").and_then(Value::as_str) == Some("Running");
         if is_running && is_subpath_only_volume(pod, vol_name) {
             return Ok(());
         }
 
         if let Some(sec) = vol.get("secret") {
-            let vol_dir = self.get_pod_volume_dir(pod_uid, "kubernetes.io~secret", vol_name);
-            std::fs::create_dir_all(&vol_dir).map_err(|e| {
-                KubeletError::PodReconciliationFailed {
-                    pod: pod_name.to_string(),
-                    reason: format!(
-                        "failed to create volume directory {}: {e}",
-                        vol_dir.display()
-                    ),
-                }
-            })?;
+            let vol_dir =
+                self.try_get_pod_volume_dir(pod_uid, "kubernetes.io~secret", vol_name, true)?;
             let sec_name = sec
                 .get("secretName")
                 .and_then(Value::as_str)
@@ -6508,16 +6834,8 @@ impl PodReconciler {
             };
             prune_stale_volume_files(&vol_dir, &written);
         } else if let Some(cm) = vol.get("configMap") {
-            let vol_dir = self.get_pod_volume_dir(pod_uid, "kubernetes.io~configmap", vol_name);
-            std::fs::create_dir_all(&vol_dir).map_err(|e| {
-                KubeletError::PodReconciliationFailed {
-                    pod: pod_name.to_string(),
-                    reason: format!(
-                        "failed to create volume directory {}: {e}",
-                        vol_dir.display()
-                    ),
-                }
-            })?;
+            let vol_dir =
+                self.try_get_pod_volume_dir(pod_uid, "kubernetes.io~configmap", vol_name, true)?;
             let cm_name = cm.get("name").and_then(Value::as_str).unwrap_or(vol_name);
             let optional = cm.get("optional").and_then(Value::as_bool).unwrap_or(false);
             let cm_obj = match self.client.get_configmap(namespace, cm_name).await {
@@ -6540,16 +6858,8 @@ impl PodReconciler {
             };
             prune_stale_volume_files(&vol_dir, &written);
         } else if let Some(dw) = vol.get("downwardAPI") {
-            let vol_dir = self.get_pod_volume_dir(pod_uid, "kubernetes.io~downward-api", vol_name);
-            std::fs::create_dir_all(&vol_dir).map_err(|e| {
-                KubeletError::PodReconciliationFailed {
-                    pod: pod_name.to_string(),
-                    reason: format!(
-                        "failed to create volume directory {}: {e}",
-                        vol_dir.display()
-                    ),
-                }
-            })?;
+            let vol_dir =
+                self.try_get_pod_volume_dir(pod_uid, "kubernetes.io~downward-api", vol_name, true)?;
             let mut written = std::collections::HashSet::new();
             if let Some(items) = dw.get("items").and_then(Value::as_array) {
                 written.extend(stage_projected_downward_api(
@@ -6560,16 +6870,8 @@ impl PodReconciler {
         } else if let Some(proj) = vol.get("projected")
             && let Some(sources) = proj.get("sources").and_then(Value::as_array)
         {
-            let vol_dir = self.get_pod_volume_dir(pod_uid, "kubernetes.io~projected", vol_name);
-            std::fs::create_dir_all(&vol_dir).map_err(|e| {
-                KubeletError::PodReconciliationFailed {
-                    pod: pod_name.to_string(),
-                    reason: format!(
-                        "failed to create volume directory {}: {e}",
-                        vol_dir.display()
-                    ),
-                }
-            })?;
+            let vol_dir =
+                self.try_get_pod_volume_dir(pod_uid, "kubernetes.io~projected", vol_name, true)?;
             let mut written = std::collections::HashSet::new();
             for source in sources {
                 self.stage_projected_source(&vol_dir, namespace, pod, source, proj, &mut written)
@@ -6577,17 +6879,11 @@ impl PodReconciler {
             }
             prune_stale_volume_files(&vol_dir, &written);
         } else if vol.get("emptyDir").is_some() {
-            let vol_dir = self.get_pod_volume_dir(pod_uid, "kubernetes.io~empty-dir", vol_name);
-            let existed = vol_dir.exists();
-            std::fs::create_dir_all(&vol_dir).map_err(|e| {
-                KubeletError::PodReconciliationFailed {
-                    pod: pod_name.to_string(),
-                    reason: format!(
-                        "failed to create volume directory {}: {e}",
-                        vol_dir.display()
-                    ),
-                }
-            })?;
+            let existed = self
+                .try_get_pod_volume_dir(pod_uid, "kubernetes.io~empty-dir", vol_name, false)?
+                .exists();
+            let vol_dir =
+                self.try_get_pod_volume_dir(pod_uid, "kubernetes.io~empty-dir", vol_name, true)?;
             if !existed {
                 chmod_volume_file(&vol_dir, 0o777);
             }
@@ -6644,19 +6940,13 @@ impl PodReconciler {
                 }
             })?;
 
-            let vol_dir =
-                self.get_pod_volume_dir(pod_uid, "kubernetes.io~persistent-volume-claim", vol_name);
-            if let Some(parent) = vol_dir.parent() {
-                std::fs::create_dir_all(parent).map_err(|e| {
-                    KubeletError::PodReconciliationFailed {
-                        pod: pod_name.to_string(),
-                        reason: format!(
-                            "failed to create volume parent directory {}: {e}",
-                            parent.display()
-                        ),
-                    }
-                })?;
-            }
+            let pvc_parent = resolve_confined_pod_subpath(
+                &self.root_dir,
+                pod_uid,
+                &["volumes", "kubernetes.io~persistent-volume-claim"],
+                true,
+            )?;
+            let vol_dir = pvc_parent.join(vol_name);
             if let Ok(meta) = std::fs::symlink_metadata(&vol_dir) {
                 if meta.file_type().is_symlink() || !meta.is_dir() {
                     let _ = std::fs::remove_file(&vol_dir);
@@ -6699,16 +6989,8 @@ impl PodReconciler {
                 let _ = std::fs::create_dir_all(path_str);
             }
         } else if let Some(img_vol) = vol.get("image") {
-            let vol_dir = self.get_pod_volume_dir(pod_uid, "kubernetes.io~image", vol_name);
-            std::fs::create_dir_all(&vol_dir).map_err(|e| {
-                KubeletError::PodReconciliationFailed {
-                    pod: pod_name.to_string(),
-                    reason: format!(
-                        "failed to create image volume directory {}: {e}",
-                        vol_dir.display()
-                    ),
-                }
-            })?;
+            let vol_dir =
+                self.try_get_pod_volume_dir(pod_uid, "kubernetes.io~image", vol_name, true)?;
             self.prepare_image_volume(img_vol, &vol_dir)
                 .await
                 .map_err(|e| KubeletError::PodReconciliationFailed {
@@ -6723,40 +7005,61 @@ impl PodReconciler {
         if let Some(fs_group) = pod_fs_group(pod) {
             let owned = if vol.get("secret").is_some() {
                 Some((
-                    self.get_pod_volume_dir(pod_uid, "kubernetes.io~secret", vol_name),
+                    self.try_get_pod_volume_dir(pod_uid, "kubernetes.io~secret", vol_name, false)?,
                     true,
                 ))
             } else if vol.get("configMap").is_some() {
                 Some((
-                    self.get_pod_volume_dir(pod_uid, "kubernetes.io~configmap", vol_name),
+                    self.try_get_pod_volume_dir(
+                        pod_uid,
+                        "kubernetes.io~configmap",
+                        vol_name,
+                        false,
+                    )?,
                     true,
                 ))
             } else if vol.get("image").is_some() {
                 Some((
-                    self.get_pod_volume_dir(pod_uid, "kubernetes.io~image", vol_name),
+                    self.try_get_pod_volume_dir(pod_uid, "kubernetes.io~image", vol_name, false)?,
                     true,
                 ))
             } else if vol.get("downwardAPI").is_some() {
                 Some((
-                    self.get_pod_volume_dir(pod_uid, "kubernetes.io~downward-api", vol_name),
+                    self.try_get_pod_volume_dir(
+                        pod_uid,
+                        "kubernetes.io~downward-api",
+                        vol_name,
+                        false,
+                    )?,
                     true,
                 ))
             } else if vol.get("projected").is_some() {
                 Some((
-                    self.get_pod_volume_dir(pod_uid, "kubernetes.io~projected", vol_name),
+                    self.try_get_pod_volume_dir(
+                        pod_uid,
+                        "kubernetes.io~projected",
+                        vol_name,
+                        false,
+                    )?,
                     true,
                 ))
             } else if vol.get("emptyDir").is_some() {
                 Some((
-                    self.get_pod_volume_dir(pod_uid, "kubernetes.io~empty-dir", vol_name),
+                    self.try_get_pod_volume_dir(
+                        pod_uid,
+                        "kubernetes.io~empty-dir",
+                        vol_name,
+                        false,
+                    )?,
                     false,
                 ))
             } else if vol.get("persistentVolumeClaim").is_some() {
-                let link = self.get_pod_volume_dir(
+                let pvc_parent = check_confined_pod_subpath(
+                    &self.root_dir,
                     pod_uid,
-                    "kubernetes.io~persistent-volume-claim",
-                    vol_name,
-                );
+                    &["volumes", "kubernetes.io~persistent-volume-claim"],
+                )?;
+                let link = pvc_parent.join(vol_name);
                 Some((std::fs::canonicalize(&link).unwrap_or(link), false))
             } else {
                 None
@@ -6886,18 +7189,21 @@ impl PodReconciler {
             .and_then(|m| m.get("uid"))
             .and_then(Value::as_str)
             .unwrap_or(name);
+        validate_dns_segment("metadata.uid", pod_uid)?;
 
         let host_network = pod
             .pointer("/spec/hostNetwork")
             .and_then(Value::as_bool)
             .unwrap_or(false);
         if !host_network {
-            let pod_dir = self.root_dir.join("pods").join(pod_uid);
-            let pod_ip = pod
-                .pointer("/status/podIP")
-                .and_then(Value::as_str)
-                .unwrap_or("");
-            let _ = generate_etc_hosts(&pod_dir, pod, pod_ip);
+            let _ = check_confined_pod_subpath(&self.root_dir, pod_uid, &[])?;
+            if let Ok(pod_dir) = ensure_confined_pod_dir(&self.root_dir, pod_uid) {
+                let pod_ip = pod
+                    .pointer("/status/podIP")
+                    .and_then(Value::as_str)
+                    .unwrap_or("");
+                let _ = generate_etc_hosts(&pod_dir, pod, pod_ip);
+            }
         }
 
         let Some(volumes) = pod

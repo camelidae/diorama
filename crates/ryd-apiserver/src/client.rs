@@ -2984,6 +2984,18 @@ impl KubernetesApiClient {
 
     // --- Pod CRUD with Admission ---
 
+    fn is_valid_dns_label(name: &str) -> bool {
+        if name.is_empty() || name.len() > 63 {
+            return false;
+        }
+        let bytes = name.as_bytes();
+        let is_alnum = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit();
+        if !is_alnum(bytes[0]) || !is_alnum(bytes[bytes.len() - 1]) {
+            return false;
+        }
+        bytes.iter().all(|b| is_alnum(*b) || *b == b'-')
+    }
+
     fn is_valid_sysctl_name(name: &str) -> bool {
         if name.is_empty() || name.len() > 253 {
             return false;
@@ -3094,6 +3106,15 @@ impl KubernetesApiClient {
 
     fn validate_pod_volumes(volumes: &[Value]) -> Result<(), ApiserverError> {
         for (v_idx, vol) in volumes.iter().enumerate() {
+            let vol_name = vol.get("name").and_then(Value::as_str).unwrap_or("");
+            if !Self::is_valid_dns_label(vol_name) {
+                return Err(ApiserverError::InvalidInput {
+                    field: format!("spec.volumes[{v_idx}].name"),
+                    reason: format!(
+                        "Invalid value: {vol_name:?}: a lowercase RFC 1123 label must consist of lower case alphanumeric characters or '-', and must start and end with an alphanumeric character"
+                    ),
+                });
+            }
             for src_kind in ["secret", "configMap"] {
                 if let Some(items) = vol
                     .get(src_kind)
@@ -3759,6 +3780,9 @@ impl KubernetesApiClient {
         let cur_rev = self.storage.current_revision().await + 1;
         if let Some(meta) = pod.get_mut("metadata").and_then(Value::as_object_mut) {
             meta.insert("namespace".to_string(), json!(namespace));
+            // Always generate pod metadata.uid server-side, ignoring any client-supplied value
+            // (matches upstream k8s PrepareForCreate and prevents client-controlled uids).
+            meta.remove("uid");
             Self::stamp_creation_and_uid(meta, "pods", &name, cur_rev);
         }
         Self::init_generation(&mut pod);

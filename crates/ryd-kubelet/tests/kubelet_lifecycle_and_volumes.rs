@@ -104,7 +104,7 @@ async fn test_pod_lifecycle_probes_and_logs_exec_managed_runtime() {
         }
     });
 
-    client.create_pod("default", pod_spec).await.unwrap();
+    let _created = client.create_pod("default", pod_spec).await.unwrap();
 
     // Initial reconciliation
     let count = kubelet
@@ -130,20 +130,21 @@ async fn test_pod_lifecycle_probes_and_logs_exec_managed_runtime() {
         .expect("Ready condition");
     assert_eq!(ready_cond["status"], "True");
 
+    let pod_uid = pod["metadata"]["uid"].as_str().unwrap().to_string();
     // 3. Test logs fetching and tailing
     runtime.set_container_logs(
         "web",
         "line 1: start\nline 2: init\nline 3: listening\nline 4: request\nline 5: done\n",
     );
     let all_logs = kubelet
-        .get_container_logs("uid-lifecycle-managed", "web", None)
+        .get_container_logs(&pod_uid, "web", None)
         .await
         .unwrap();
     assert!(all_logs.contains("line 1: start"));
     assert!(all_logs.contains("line 5: done"));
 
     let tailed_logs = kubelet
-        .get_container_logs("uid-lifecycle-managed", "web", Some(2))
+        .get_container_logs(&pod_uid, "web", Some(2))
         .await
         .unwrap();
     assert!(!tailed_logs.contains("line 1: start"));
@@ -153,7 +154,7 @@ async fn test_pod_lifecycle_probes_and_logs_exec_managed_runtime() {
     // 4. Test exec execution
     let echo_res = kubelet
         .exec_in_container(
-            "uid-lifecycle-managed",
+            &pod_uid,
             "web",
             &[
                 "echo".to_string(),
@@ -175,11 +176,7 @@ async fn test_pod_lifecycle_probes_and_logs_exec_managed_runtime() {
         },
     );
     let custom_exec = kubelet
-        .exec_in_container(
-            "uid-lifecycle-managed",
-            "web",
-            &["uname".to_string(), "-a".to_string()],
-        )
+        .exec_in_container(&pod_uid, "web", &["uname".to_string(), "-a".to_string()])
         .await
         .unwrap();
     assert_eq!(custom_exec.exit_code, 0);
@@ -375,7 +372,7 @@ async fn test_pod_lifecycle_probes_and_logs_exec_external_runtime() {
         }
     });
 
-    client.create_pod("default", pod_spec).await.unwrap();
+    let _created = client.create_pod("default", pod_spec).await.unwrap();
 
     let count = kubelet
         .reconciler()
@@ -392,10 +389,11 @@ async fn test_pod_lifecycle_probes_and_logs_exec_external_runtime() {
     assert_eq!(pod["status"]["containerStatuses"][0]["ready"], true);
     assert_eq!(pod["status"]["containerStatuses"][0]["restartCount"], 0);
 
+    let pod_uid = pod["metadata"]["uid"].as_str().unwrap().to_string();
     // Verify logs
     runtime.set_container_logs("worker", "redis 1\nredis 2\nredis 3\n");
     let logs = kubelet
-        .get_container_logs("uid-lifecycle-external", "worker", Some(1))
+        .get_container_logs(&pod_uid, "worker", Some(1))
         .await
         .unwrap();
     assert_eq!(logs.trim(), "redis 3");
@@ -403,7 +401,7 @@ async fn test_pod_lifecycle_probes_and_logs_exec_external_runtime() {
     // Verify exec
     let res = kubelet
         .exec_in_container(
-            "uid-lifecycle-external",
+            &pod_uid,
             "worker",
             &["echo".to_string(), "ping".to_string()],
         )
@@ -543,7 +541,8 @@ async fn test_secret_and_configmap_volume_mounts() {
         }
     });
 
-    client.create_pod("default", pod_spec).await.unwrap();
+    let created = client.create_pod("default", pod_spec).await.unwrap();
+    let pod_uid = created["metadata"]["uid"].as_str().unwrap().to_string();
 
     // Reconcile pod
     let count = kubelet
@@ -554,18 +553,15 @@ async fn test_secret_and_configmap_volume_mounts() {
     assert_eq!(count, 1);
 
     // 4. Verify volume staging paths on host filesystem
-    let sec_mapped_dir = kubelet.get_pod_volume_dir(
-        "uid-vol-test-123",
-        "kubernetes.io~secret",
-        "secret-vol-mapped",
-    );
+    let sec_mapped_dir =
+        kubelet.get_pod_volume_dir(&pod_uid, "kubernetes.io~secret", "secret-vol-mapped");
     assert!(sec_mapped_dir.exists());
     let user_content =
         std::fs::read_to_string(sec_mapped_dir.join("custom-user.txt")).expect("custom-user.txt");
     assert_eq!(user_content, "admin-user");
 
     let sec_all_dir =
-        kubelet.get_pod_volume_dir("uid-vol-test-123", "kubernetes.io~secret", "secret-vol-all");
+        kubelet.get_pod_volume_dir(&pod_uid, "kubernetes.io~secret", "secret-vol-all");
     assert!(sec_all_dir.exists());
     let all_username =
         std::fs::read_to_string(sec_all_dir.join("username")).expect("username file");
@@ -574,18 +570,14 @@ async fn test_secret_and_configmap_volume_mounts() {
         std::fs::read_to_string(sec_all_dir.join("password")).expect("password file");
     assert_eq!(all_password, "super-secret-pwd");
 
-    let cm_mapped_dir = kubelet.get_pod_volume_dir(
-        "uid-vol-test-123",
-        "kubernetes.io~configmap",
-        "cm-vol-mapped",
-    );
+    let cm_mapped_dir =
+        kubelet.get_pod_volume_dir(&pod_uid, "kubernetes.io~configmap", "cm-vol-mapped");
     assert!(cm_mapped_dir.exists());
     let app_conf = std::fs::read_to_string(cm_mapped_dir.join("config/app.conf"))
         .expect("config/app.conf file");
     assert!(app_conf.contains("postgres://admin-user:super-secret-pwd@db:5432/main"));
 
-    let cm_all_dir =
-        kubelet.get_pod_volume_dir("uid-vol-test-123", "kubernetes.io~configmap", "cm-vol-all");
+    let cm_all_dir = kubelet.get_pod_volume_dir(&pod_uid, "kubernetes.io~configmap", "cm-vol-all");
     assert!(cm_all_dir.exists());
     let features_env =
         std::fs::read_to_string(cm_all_dir.join("features.env")).expect("features.env file");
@@ -713,7 +705,8 @@ async fn test_projected_volume_and_persistence_across_kubelet_restart() {
         }
     });
 
-    client.create_pod("default", pod_spec).await.unwrap();
+    let created = client.create_pod("default", pod_spec).await.unwrap();
+    let pod_uid = created["metadata"]["uid"].as_str().unwrap().to_string();
 
     // Reconcile on first Kubelet instance
     let count = kubelet1
@@ -724,7 +717,7 @@ async fn test_projected_volume_and_persistence_across_kubelet_restart() {
     assert_eq!(count, 1);
 
     let proj_dir =
-        kubelet1.get_pod_volume_dir("uid-proj-999", "kubernetes.io~projected", "kube-api-access");
+        kubelet1.get_pod_volume_dir(&pod_uid, "kubernetes.io~projected", "kube-api-access");
     assert!(proj_dir.exists());
 
     // Verify token projection
@@ -741,7 +734,7 @@ async fn test_projected_volume_and_persistence_across_kubelet_restart() {
     let name_content = std::fs::read_to_string(proj_dir.join("pod-name")).expect("pod-name file");
     assert_eq!(name_content, "projected-vol-pod");
     let uid_content = std::fs::read_to_string(proj_dir.join("pod-uid")).expect("pod-uid file");
-    assert_eq!(uid_content, "uid-proj-999");
+    assert_eq!(uid_content, pod_uid);
 
     // Verify projected secret
     let secret_key = std::fs::read_to_string(proj_dir.join("api-key")).expect("api-key file");
@@ -767,7 +760,7 @@ async fn test_projected_volume_and_persistence_across_kubelet_restart() {
     assert_eq!(count2, 1);
 
     let proj_dir_after_restart =
-        kubelet2.get_pod_volume_dir("uid-proj-999", "kubernetes.io~projected", "kube-api-access");
+        kubelet2.get_pod_volume_dir(&pod_uid, "kubernetes.io~projected", "kube-api-access");
     assert!(proj_dir_after_restart.exists());
     assert_eq!(
         std::fs::read_to_string(proj_dir_after_restart.join("pod-name")).unwrap(),
@@ -914,7 +907,8 @@ async fn test_cri_volume_mounts_and_exec_sync_reading() {
         }
     });
 
-    client.create_pod("default", pod_spec).await.unwrap();
+    let created = client.create_pod("default", pod_spec).await.unwrap();
+    let pod_uid = created["metadata"]["uid"].as_str().unwrap().to_string();
 
     let count = kubelet
         .reconciler()
@@ -924,7 +918,7 @@ async fn test_cri_volume_mounts_and_exec_sync_reading() {
     assert_eq!(count, 1);
 
     // Verify container configs received CRI Mount specs
-    let c_configs = runtime.container_configs("uid-all-mounts");
+    let c_configs = runtime.container_configs(&pod_uid);
     assert_eq!(c_configs.len(), 1);
     let mounts = &c_configs[0].mounts;
     assert!(
@@ -954,15 +948,14 @@ async fn test_cri_volume_mounts_and_exec_sync_reading() {
     );
 
     // Write file into emptyDir volume directory on host
-    let empty_dir =
-        kubelet.get_pod_volume_dir("uid-all-mounts", "kubernetes.io~empty-dir", "empty-vol");
+    let empty_dir = kubelet.get_pod_volume_dir(&pod_uid, "kubernetes.io~empty-dir", "empty-vol");
     assert!(empty_dir.exists());
     std::fs::write(empty_dir.join("test-scratch.txt"), "scratch contents").unwrap();
 
     // Verify reading mounted files via exec_sync (both cat and /bin/cat)
     let secret_res = kubelet
         .exec_in_container(
-            "uid-all-mounts",
+            &pod_uid,
             "worker",
             &["cat".to_string(), "/etc/secret/password".to_string()],
         )
@@ -973,7 +966,7 @@ async fn test_cri_volume_mounts_and_exec_sync_reading() {
 
     let cm_res = kubelet
         .exec_in_container(
-            "uid-all-mounts",
+            &pod_uid,
             "worker",
             &["/bin/cat".to_string(), "/etc/config/app.conf".to_string()],
         )
@@ -984,7 +977,7 @@ async fn test_cri_volume_mounts_and_exec_sync_reading() {
 
     let host_res = kubelet
         .exec_in_container(
-            "uid-all-mounts",
+            &pod_uid,
             "worker",
             &["cat".to_string(), "/mnt/host/host-file.txt".to_string()],
         )
@@ -995,7 +988,7 @@ async fn test_cri_volume_mounts_and_exec_sync_reading() {
 
     let scratch_res = kubelet
         .exec_in_container(
-            "uid-all-mounts",
+            &pod_uid,
             "worker",
             &[
                 "cat".to_string(),
@@ -1009,7 +1002,7 @@ async fn test_cri_volume_mounts_and_exec_sync_reading() {
 
     let proj_res = kubelet
         .exec_in_container(
-            "uid-all-mounts",
+            &pod_uid,
             "worker",
             &[
                 "cat".to_string(),
@@ -1067,7 +1060,8 @@ async fn test_init_containers_sequential_execution_and_status() {
         }
     });
 
-    client.create_pod("default", pod_spec).await.unwrap();
+    let created = client.create_pod("default", pod_spec).await.unwrap();
+    let pod_uid = created["metadata"]["uid"].as_str().unwrap().to_string();
 
     // 1st reconcile: init-step-1 starts; init-step-2 and app-main do not start
     kubelet
@@ -1099,7 +1093,7 @@ async fn test_init_containers_sequential_execution_and_status() {
     assert_eq!(init_cond1["reason"], "ContainersNotInitialized");
 
     // Complete init-step-1 with exit code 0
-    runtime.set_container_exit("uid-init-seq", "init-step-1", 0);
+    runtime.set_container_exit(&pod_uid, "init-step-1", 0);
 
     // 2nd reconcile: init-step-1 is completed; init-step-2 starts; app-main still waiting
     kubelet
@@ -1124,7 +1118,7 @@ async fn test_init_containers_sequential_execution_and_status() {
     );
 
     // Complete init-step-2 with exit code 0
-    runtime.set_container_exit("uid-init-seq", "init-step-2", 0);
+    runtime.set_container_exit(&pod_uid, "init-step-2", 0);
 
     // 3rd reconcile: all init containers complete; app-main starts and becomes Running
     kubelet
@@ -1190,7 +1184,8 @@ async fn test_init_container_failure_with_restart_policy_never() {
         }
     });
 
-    client.create_pod("default", pod_spec).await.unwrap();
+    let created = client.create_pod("default", pod_spec).await.unwrap();
+    let pod_uid = created["metadata"]["uid"].as_str().unwrap().to_string();
 
     // 1st reconcile: bad-init starts
     kubelet
@@ -1203,7 +1198,7 @@ async fn test_init_container_failure_with_restart_policy_never() {
     assert_eq!(pod1["status"]["phase"], "Pending");
 
     // bad-init exits with non-zero exit code
-    runtime.set_container_exit("uid-init-fail", "bad-init", 1);
+    runtime.set_container_exit(&pod_uid, "bad-init", 1);
 
     // 2nd reconcile: with restartPolicy: Never, pod phase becomes Failed
     kubelet
@@ -1286,7 +1281,7 @@ async fn test_http_and_tcp_probes_readiness_and_liveness() {
         }
     });
 
-    client.create_pod("default", pod_spec).await.unwrap();
+    let _created = client.create_pod("default", pod_spec).await.unwrap();
 
     kubelet
         .reconciler()
@@ -1443,7 +1438,8 @@ async fn test_pre_stop_hook_and_linux_resources_and_port_mappings() {
         }
     });
 
-    client.create_pod("default", pod_spec).await.unwrap();
+    let created = client.create_pod("default", pod_spec).await.unwrap();
+    let pod_uid = created["metadata"]["uid"].as_str().unwrap().to_string();
 
     kubelet
         .reconciler()
@@ -1452,14 +1448,14 @@ async fn test_pre_stop_hook_and_linux_resources_and_port_mappings() {
         .unwrap();
 
     // Verify Port Mappings in CRI PodSandboxConfig
-    let sandboxes = runtime.sandbox_configs("uid-res-hook");
+    let sandboxes = runtime.sandbox_configs(&pod_uid);
     assert_eq!(sandboxes.len(), 1);
     assert_eq!(sandboxes[0].port_mappings.len(), 1);
     assert_eq!(sandboxes[0].port_mappings[0].container_port, 80);
     assert_eq!(sandboxes[0].port_mappings[0].host_port, 8080);
 
     // Verify Linux Container Resources in CRI ContainerConfig
-    let containers = runtime.container_configs("uid-res-hook");
+    let containers = runtime.container_configs(&pod_uid);
     assert_eq!(containers.len(), 1);
     let linux = containers[0].linux.as_ref().expect("linux config");
     let res = linux.resources.as_ref().expect("resources");
@@ -1602,7 +1598,8 @@ async fn test_persistent_volume_claim_mount_and_recreate_persistence() {
             ]
         }
     });
-    client.create_pod("default", pod_spec_1).await.unwrap();
+    let created_1 = client.create_pod("default", pod_spec_1).await.unwrap();
+    let writer_uid = created_1["metadata"]["uid"].as_str().unwrap().to_string();
 
     // Reconcile pod 1
     let count = kubelet
@@ -1613,7 +1610,7 @@ async fn test_persistent_volume_claim_mount_and_recreate_persistence() {
     assert_eq!(count, 1);
 
     // Verify mount host path points to the storage_dir canonical path
-    let configs = runtime.container_configs("uid-writer-pod");
+    let configs = runtime.container_configs(&writer_uid);
     assert_eq!(configs.len(), 1);
     let mount = configs[0]
         .mounts
@@ -1636,7 +1633,7 @@ async fn test_persistent_volume_claim_mount_and_recreate_persistence() {
     // Verify container can read it via exec
     let res = kubelet
         .exec_in_container(
-            "uid-writer-pod",
+            &writer_uid,
             "writer",
             &["cat".to_string(), "/var/data/smoke-test.txt".to_string()],
         )
@@ -1686,7 +1683,8 @@ async fn test_persistent_volume_claim_mount_and_recreate_persistence() {
             ]
         }
     });
-    client.create_pod("default", pod_spec_2).await.unwrap();
+    let created_2 = client.create_pod("default", pod_spec_2).await.unwrap();
+    let reader_uid = created_2["metadata"]["uid"].as_str().unwrap().to_string();
 
     // Reconcile pod 2
     let count2 = kubelet
@@ -1699,7 +1697,7 @@ async fn test_persistent_volume_claim_mount_and_recreate_persistence() {
     // Verify reader pod can read the persisted file from the PVC!
     let res2 = kubelet
         .exec_in_container(
-            "uid-reader-pod",
+            &reader_uid,
             "reader",
             &["cat".to_string(), "/mnt/shared/smoke-test.txt".to_string()],
         )
@@ -1900,7 +1898,8 @@ async fn test_pod_with_custom_projected_token_still_receives_default_service_acc
         }
     });
 
-    client.create_pod("default", pod_spec).await.unwrap();
+    let created = client.create_pod("default", pod_spec).await.unwrap();
+    let pod_uid = created["metadata"]["uid"].as_str().unwrap().to_string();
 
     let count = kubelet
         .reconciler()
@@ -1912,7 +1911,7 @@ async fn test_pod_with_custom_projected_token_still_receives_default_service_acc
     // Verify container configs received CRI Mount specs:
     // Both custom token mount (/var/run/secrets/tokens) AND default serviceaccount mount
     // (/var/run/secrets/kubernetes.io/serviceaccount) MUST be present.
-    let c_configs = runtime.container_configs("uid-custom-token-pod");
+    let c_configs = runtime.container_configs(&pod_uid);
     assert_eq!(c_configs.len(), 1);
     let mounts = &c_configs[0].mounts;
     assert!(
@@ -1971,7 +1970,8 @@ async fn test_restartable_init_container_sidecar_lifecycle() {
         }
     });
 
-    client.create_pod("default", pod_spec).await.unwrap();
+    let created = client.create_pod("default", pod_spec).await.unwrap();
+    let pod_uid = created["metadata"]["uid"].as_str().unwrap().to_string();
 
     // Pass 1: starts sidecar init container
     kubelet
@@ -1980,7 +1980,7 @@ async fn test_restartable_init_container_sidecar_lifecycle() {
         .await
         .unwrap();
 
-    let c_ids = runtime.container_ids("uid-sidecar-pod");
+    let c_ids = runtime.container_ids(&pod_uid);
     assert_eq!(c_ids.len(), 1, "Pass 1 starts sidecar init container");
     let sidecar_id = c_ids[0].clone();
 
@@ -1991,7 +1991,7 @@ async fn test_restartable_init_container_sidecar_lifecycle() {
         .await
         .unwrap();
 
-    let c_ids = runtime.container_ids("uid-sidecar-pod");
+    let c_ids = runtime.container_ids(&pod_uid);
     assert_eq!(c_ids.len(), 2, "Pass 2 starts app container");
     let worker_id = c_ids[1].clone();
     let sidecar_status = rydlet::RuntimeProvider::container_status(runtime.as_ref(), &sidecar_id)
@@ -2010,7 +2010,7 @@ async fn test_restartable_init_container_sidecar_lifecycle() {
         rydlet::cri::ContainerState::ContainerRunning as i32
     );
 
-    runtime.set_container_exit("uid-sidecar-pod", "worker", 0);
+    runtime.set_container_exit(&pod_uid, "worker", 0);
 
     kubelet
         .reconciler()
@@ -2076,7 +2076,7 @@ async fn test_container_lifecycle_hooks_post_start_failure_emits_event() {
         }
     });
 
-    client.create_pod("default", pod_spec).await.unwrap();
+    let _created = client.create_pod("default", pod_spec).await.unwrap();
 
     let _ = kubelet.reconciler().reconcile_namespace("default").await;
 
@@ -2147,7 +2147,8 @@ async fn test_etc_hosts_and_host_aliases_bind_mount() {
         }
     });
 
-    client.create_pod("default", pod_spec).await.unwrap();
+    let created = client.create_pod("default", pod_spec).await.unwrap();
+    let pod_uid = created["metadata"]["uid"].as_str().unwrap().to_string();
 
     kubelet
         .reconciler()
@@ -2155,7 +2156,7 @@ async fn test_etc_hosts_and_host_aliases_bind_mount() {
         .await
         .unwrap();
 
-    let configs = runtime.container_configs("uid-hosts-test-pod");
+    let configs = runtime.container_configs(&pod_uid);
     assert_eq!(configs.len(), 1);
     let hosts_mount = configs[0]
         .mounts
@@ -2238,7 +2239,8 @@ async fn test_observed_generation_and_dynamic_volume_refresh() {
         }
     });
 
-    client.create_pod("default", pod_spec).await.unwrap();
+    let created = client.create_pod("default", pod_spec).await.unwrap();
+    let pod_uid = created["metadata"]["uid"].as_str().unwrap().to_string();
 
     kubelet
         .reconciler()
@@ -2268,7 +2270,7 @@ async fn test_observed_generation_and_dynamic_volume_refresh() {
     let staged_file = kubelet_options
         .root_dir
         .join("pods")
-        .join("uid-dynamic-vol-pod")
+        .join(&pod_uid)
         .join("volumes")
         .join("kubernetes.io~configmap")
         .join("cfg-vol")
@@ -2359,7 +2361,7 @@ async fn test_grpc_probe_health_check() {
         }
     });
 
-    client.create_pod("default", pod_spec).await.unwrap();
+    let _created = client.create_pod("default", pod_spec).await.unwrap();
 
     kubelet
         .reconciler()
@@ -2452,7 +2454,7 @@ async fn test_conformance_hostname_truncation_optional_volumes_and_etc_hosts() {
         }
     });
 
-    client.create_pod("default", pod_spec).await.unwrap();
+    let _created = client.create_pod("default", pod_spec).await.unwrap();
 
     let count = kubelet
         .reconciler()
@@ -2554,7 +2556,7 @@ async fn test_podcertificate_request_contains_valid_stub_pkcs10_request() {
         }
     });
 
-    client.create_pod("default", pod_spec).await.unwrap();
+    let _created = client.create_pod("default", pod_spec).await.unwrap();
     let _ = kubelet.reconciler().reconcile_namespace("default").await;
 
     let pcr_list = admin_client
@@ -2646,7 +2648,7 @@ async fn test_projected_podcertificate_user_annotations() {
         }
     });
 
-    client.create_pod("default", pod_spec).await.unwrap();
+    let _created = client.create_pod("default", pod_spec).await.unwrap();
     let _ = kubelet.reconciler().reconcile_namespace("default").await;
 
     let pcr_list = admin_client
@@ -2713,7 +2715,7 @@ async fn test_running_pod_emits_started_normal_event() {
         }
     });
 
-    client.create_pod("default", pod_spec).await.unwrap();
+    let _created = client.create_pod("default", pod_spec).await.unwrap();
     let count = kubelet
         .reconciler()
         .reconcile_namespace("default")
@@ -2841,4 +2843,123 @@ async fn test_bound_pod_hostport_conflict_is_failed_podfitshostports() {
             .and_then(serde_json::Value::as_str),
         Some("Pod Node didn't have enough resource: pods, requested: 1")
     );
+}
+
+#[tokio::test]
+async fn kubelet_rejects_traversal_uid_and_volume_names_and_confines_paths() {
+    let dir = TempDir::new().unwrap();
+    let (apiserver, options, _engine, _pki_dir) = setup_test_environment(&dir);
+    let kubelet_dir = dir.path().join("kubelet");
+    let runtime = Arc::new(MockRuntimeProvider::new("mock"));
+    let kubelet = KubeletService::new(options, Arc::new(apiserver), runtime);
+    let outside_marker = dir.path().join("ryd-escape-marker");
+
+    // 1. Traversal metadata.uid must be rejected and never write outside <data>/kubelet/pods/<uid>/
+    let bad_uid_pod = serde_json::json!({
+        "apiVersion": "v1",
+        "kind": "Pod",
+        "metadata": {
+            "name": "escape-uid-pod",
+            "namespace": "default",
+            "uid": "../../ryd-escape-marker"
+        },
+        "spec": {
+            "containers": [{ "name": "app", "image": "busybox" }],
+            "volumes": [{ "name": "data", "emptyDir": {} }]
+        }
+    });
+    assert!(
+        kubelet
+            .reconciler()
+            .prepare_pod_volumes("default", &bad_uid_pod)
+            .await
+            .is_err()
+    );
+    assert!(
+        !outside_marker.exists(),
+        "kubelet must not create directories outside kubelet pods dir"
+    );
+
+    let container = &bad_uid_pod["spec"]["containers"][0];
+    assert!(
+        rydlet::container_config_with_root(&bad_uid_pod, container, 0, Some(&kubelet_dir)).is_err()
+    );
+    assert!(!outside_marker.exists());
+
+    // 2. Traversal volume name must be rejected and never write outside <data>/kubelet/pods/<uid>/
+    let bad_vol_pod = serde_json::json!({
+        "apiVersion": "v1",
+        "kind": "Pod",
+        "metadata": {
+            "name": "escape-vol-pod",
+            "namespace": "default",
+            "uid": "uid-safe-pod-1"
+        },
+        "spec": {
+            "containers": [{
+                "name": "app",
+                "image": "busybox",
+                "volumeMounts": [{ "name": "../../../../ryd-escape-marker", "mountPath": "/data" }]
+            }],
+            "volumes": [{ "name": "../../../../ryd-escape-marker", "emptyDir": {} }]
+        }
+    });
+    assert!(
+        kubelet
+            .reconciler()
+            .prepare_pod_volumes("default", &bad_vol_pod)
+            .await
+            .is_err()
+    );
+    assert!(!outside_marker.exists());
+    assert!(
+        rydlet::container_config_with_root(
+            &bad_vol_pod,
+            &bad_vol_pod["spec"]["containers"][0],
+            0,
+            Some(&kubelet_dir)
+        )
+        .is_err()
+    );
+    assert!(!outside_marker.exists());
+
+    // 3. Symlinked pod directory pointing outside must be rejected
+    #[cfg(unix)]
+    {
+        let escape_target = dir.path().join("symlink-escape-target");
+        std::fs::create_dir_all(&escape_target).unwrap();
+        let pods_root = kubelet_dir.join("pods");
+        std::fs::create_dir_all(&pods_root).unwrap();
+        let symlinked_pod_dir = pods_root.join("uid-symlink-pod");
+        std::os::unix::fs::symlink(&escape_target, &symlinked_pod_dir).unwrap();
+
+        let symlink_pod = serde_json::json!({
+            "apiVersion": "v1",
+            "kind": "Pod",
+            "metadata": {
+                "name": "symlink-pod",
+                "namespace": "default",
+                "uid": "uid-symlink-pod"
+            },
+            "spec": {
+                "containers": [{ "name": "app", "image": "busybox" }],
+                "volumes": [{ "name": "vol-a", "emptyDir": {} }]
+            }
+        });
+        assert!(
+            kubelet
+                .reconciler()
+                .prepare_pod_volumes("default", &symlink_pod)
+                .await
+                .is_err()
+        );
+        assert!(
+            !escape_target.join("etc-hosts").exists(),
+            "kubelet must not write etc-hosts through symlinked pod dir"
+        );
+        assert!(
+            !escape_target.join("volumes").exists(),
+            "kubelet must not create volume dirs through symlinked pod dir"
+        );
+    }
 }
