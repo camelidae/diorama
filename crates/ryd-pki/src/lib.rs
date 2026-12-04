@@ -43,6 +43,32 @@ impl From<rcgen::Error> for PkiError {
     }
 }
 
+/// Default CA certificate validity period (~10 years).
+pub const CA_VALIDITY_SECS: u64 = 10 * 365 * 24 * 60 * 60;
+/// Default leaf certificate validity period (~1 year).
+pub const LEAF_VALIDITY_SECS: u64 = 365 * 24 * 60 * 60;
+/// Pre-expiry rotation lead window (30 days before `not_after`).
+pub const LEAF_ROTATION_LEAD_SECS: i64 = 30 * 24 * 60 * 60;
+/// Clock-skew backdate applied to `not_before` on freshly issued certificates.
+const CLOCK_SKEW_BACKDATE_SECS: u64 = 60;
+
+pub(crate) fn apply_validity(params: &mut CertificateParams, validity_secs: u64) {
+    let now_secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or(std::time::Duration::ZERO)
+        .as_secs();
+    let epoch = rcgen::date_time_ymd(1970, 1, 1);
+    let not_before_secs = now_secs.saturating_sub(CLOCK_SKEW_BACKDATE_SECS);
+    let not_after_secs = now_secs.saturating_add(validity_secs);
+    params.not_before = epoch + std::time::Duration::from_secs(not_before_secs);
+    params.not_after = epoch + std::time::Duration::from_secs(not_after_secs);
+}
+
+pub(crate) fn has_unbounded_default_validity(params: &CertificateParams) -> bool {
+    params.not_before == rcgen::date_time_ymd(1975, 1, 1)
+        && params.not_after == rcgen::date_time_ymd(4096, 1, 1)
+}
+
 pub fn ensure_ca(cert_path: &Path, key_path: &Path, common_name: &str) -> Result<(), PkiError> {
     if cert_path.exists() && key_path.exists() {
         return Ok(());
@@ -66,6 +92,7 @@ pub fn ensure_ca(cert_path: &Path, key_path: &Path, common_name: &str) -> Result
         KeyUsagePurpose::CrlSign,
         KeyUsagePurpose::DigitalSignature,
     ];
+    apply_validity(&mut params, CA_VALIDITY_SECS);
     let key_pair = KeyPair::generate_rsa_for(&PKCS_RSA_SHA256, RsaKeySize::_2048)?;
 
     let cert = params.self_signed(&key_pair)?;

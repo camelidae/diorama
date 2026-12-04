@@ -29,8 +29,18 @@ pub fn issue_leaf_certificate(
     // Generate leaf key
     let key_pair = KeyPair::generate_rsa_for(&PKCS_RSA_SHA256, RsaKeySize::_2048)?;
 
+    // Ensure bounded validity even when called with raw rcgen defaults.
+    let mut bounded_params;
+    let effective_params = if crate::has_unbounded_default_validity(params) {
+        bounded_params = params.clone();
+        crate::apply_validity(&mut bounded_params, crate::LEAF_VALIDITY_SECS);
+        &bounded_params
+    } else {
+        params
+    };
+
     // Sign leaf with CA issuer
-    let cert = params
+    let cert = effective_params
         .signed_by(&key_pair, &issuer)
         .map_err(PkiError::Rcgen)?;
 

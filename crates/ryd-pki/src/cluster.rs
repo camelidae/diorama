@@ -97,9 +97,10 @@ impl ClusterPki {
 
             let expected_cn = match component {
                 Component::Kubelet => format!("system:node:{}", self.config.node_name),
+                Component::Admin => "kubernetes-admin".to_string(),
                 _ => String::new(),
             };
-            if !expected_cn.is_empty() {
+            if component == Component::Kubelet {
                 params
                     .distinguished_name
                     .push(rcgen::DnType::CommonName, expected_cn.clone());

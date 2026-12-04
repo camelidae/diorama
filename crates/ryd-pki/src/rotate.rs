@@ -142,7 +142,7 @@ pub fn inspect_leaf_with_signer(
         }
     }
 
-    // Check expiration: not_before <= now <= not_after
+    // Check expiration: reject if not yet valid, expired, or within the pre-expiry rotation window.
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or(Duration::ZERO)
@@ -151,7 +151,7 @@ pub fn inspect_leaf_with_signer(
         .unwrap_or(0i64);
     let not_after = cert.validity().not_after.timestamp();
     let not_before = cert.validity().not_before.timestamp();
-    if now < not_before || now >= not_after {
+    if now < not_before || now.saturating_add(crate::LEAF_ROTATION_LEAD_SECS) >= not_after {
         return Ok(false);
     }
 

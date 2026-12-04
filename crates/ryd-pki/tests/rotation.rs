@@ -253,3 +253,147 @@ fn test_ipv6_kubeconfig_server_url_is_bracketed() {
     assert!(proxy_cfg.contains("name: system:kube-proxy"));
     assert!(proxy_cfg.contains("client-certificate-data:"));
 }
+
+#[test]
+fn test_fresh_ca_and_leaf_have_bounded_validity_and_admin_cn() {
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    let dir = tempdir().unwrap();
+    let config = ClusterPkiConfig::new(
+        dir.path().to_path_buf(),
+        "fixture-node".to_string(),
+        "192.0.2.10".parse().unwrap(),
+    );
+    let pki = ClusterPki::new(config);
+    pki.reconcile().unwrap();
+
+    let now: i64 = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
+        .try_into()
+        .unwrap();
+
+    // CAs must have bounded ~10y validity (not 1975..4096).
+    let expected_ca: i64 = ryd_pki::CA_VALIDITY_SECS.try_into().unwrap();
+    for ca_file in ["ca.crt", "request-header-ca.crt", "datastore-ca.crt"] {
+        let v = ryd_pki::inspect_certificate_file(&dir.path().join(ca_file)).unwrap();
+        assert!(v.not_before_seconds <= now, "{ca_file} notBefore in future");
+        assert!(
+            v.not_before_seconds >= now - 300,
+            "{ca_file} notBefore too old: {}",
+            v.not_before_seconds
+        );
+        assert!(
+            v.not_after_seconds >= now + expected_ca - 300
+                && v.not_after_seconds <= now + expected_ca + 300,
+            "{ca_file} notAfter out of ~10y range: {}",
+            v.not_after_seconds
+        );
+    }
+
+    // Leaves must have bounded ~1y validity (not 1975..4096).
+    let expected_leaf: i64 = ryd_pki::LEAF_VALIDITY_SECS.try_into().unwrap();
+    for leaf_file in [
+        "admin.crt",
+        "kube-apiserver.crt",
+        "kubelet.crt",
+        "kube-proxy.crt",
+    ] {
+        let v = ryd_pki::inspect_certificate_file(&dir.path().join(leaf_file)).unwrap();
+        assert!(
+            v.not_before_seconds <= now,
+            "{leaf_file} notBefore in future"
+        );
+        assert!(
+            v.not_before_seconds >= now - 300,
+            "{leaf_file} notBefore too old: {}",
+            v.not_before_seconds
+        );
+        assert!(
+            v.not_after_seconds >= now + expected_leaf - 300
+                && v.not_after_seconds <= now + expected_leaf + 300,
+            "{leaf_file} notAfter out of ~1y range: {}",
+            v.not_after_seconds
+        );
+    }
+
+    // Admin cert must use a real CN ("kubernetes-admin"), not rcgen's default.
+    let ca_pem = fs::read_to_string(dir.path().join("ca.crt")).unwrap();
+    let admin_pem = fs::read_to_string(dir.path().join("admin.crt")).unwrap();
+    let id = ryd_pki::verify_certificate_chain(&admin_pem, &ca_pem).unwrap();
+    assert_eq!(id.common_name, "kubernetes-admin");
+
+    // Raw CertificateParams without explicit validity also receives bounded leaf validity.
+    let raw_cert = dir.path().join("raw.crt");
+    let raw_key = dir.path().join("raw.key");
+    let raw_params = rcgen::CertificateParams::new(vec!["raw.test".to_string()]).unwrap();
+    ryd_pki::leaf::issue_leaf_certificate(
+        &raw_cert,
+        &raw_key,
+        &dir.path().join("ca.crt"),
+        &dir.path().join("ca.key"),
+        &raw_params,
+    )
+    .unwrap();
+    let raw_v = ryd_pki::inspect_certificate_file(&raw_cert).unwrap();
+    assert!(
+        raw_v.not_after_seconds <= now + expected_leaf + 300,
+        "raw leaf notAfter was unbounded: {}",
+        raw_v.not_after_seconds
+    );
+}
+
+#[test]
+fn test_rotation_fires_before_expiry() {
+    use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+    let dir = tempdir().unwrap();
+    let config = ClusterPkiConfig::new(
+        dir.path().to_path_buf(),
+        "fixture-node".to_string(),
+        "192.0.2.10".parse().unwrap(),
+    );
+    let pki = ClusterPki::new(config);
+    pki.reconcile().unwrap();
+
+    // Replace admin cert with one that is still valid right now, but expires inside
+    // the pre-expiry rotation lead window (e.g., 10 days from now < 30 days lead).
+    let now_secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let epoch = rcgen::date_time_ymd(1970, 1, 1);
+    let mut near_expiry = ryd_pki::profile::profile(ryd_pki::profile::Component::Admin);
+    near_expiry.subject_alt_names = vec![
+        rcgen::SanType::DnsName("localhost".to_string().try_into().unwrap()),
+        rcgen::SanType::IpAddress("127.0.0.1".parse().unwrap()),
+    ];
+    near_expiry.not_before = epoch + Duration::from_secs(now_secs.saturating_sub(355 * 86_400));
+    near_expiry.not_after = epoch + Duration::from_secs(now_secs + 10 * 86_400);
+
+    ryd_pki::leaf::issue_leaf_certificate(
+        &dir.path().join("admin.crt"),
+        &dir.path().join("admin.key"),
+        &dir.path().join("ca.crt"),
+        &dir.path().join("ca.key"),
+        &near_expiry,
+    )
+    .unwrap();
+
+    let report = pki.reconcile().unwrap();
+    assert!(
+        report.rotated.contains(&"admin".to_string()),
+        "expected near-expiry admin cert to rotate before expiry, got rotated={:?}",
+        report.rotated
+    );
+    assert!(report.preserved.contains(&"kubelet".to_string()));
+
+    let refreshed = ryd_pki::inspect_certificate_file(&dir.path().join("admin.crt")).unwrap();
+    let expected_leaf: i64 = ryd_pki::LEAF_VALIDITY_SECS.try_into().unwrap();
+    let now_i64 = i64::try_from(now_secs).unwrap();
+    assert!(
+        refreshed.not_after_seconds >= now_i64 + expected_leaf - 300,
+        "rotated admin cert should have fresh ~1y validity"
+    );
+}
