@@ -970,10 +970,24 @@ pub(crate) fn chmod_volume_file(path: &Path, mode: u32) {
 }
 
 #[cfg(unix)]
+// `rustix::fs::RawMode` / `st_mode` is `u16` on macOS/BSD and `u32` on Linux.
+#[allow(trivial_numeric_casts)]
+fn mode_from_u32(mode: u32) -> rustix::fs::Mode {
+    rustix::fs::Mode::from_raw_mode((mode & 0o7777) as rustix::fs::RawMode)
+}
+
+#[cfg(unix)]
+// `stat.st_mode` is `u16` on macOS/BSD and `u32` on Linux.
+#[allow(clippy::useless_conversion)]
+fn stat_mode_u32(st_mode: rustix::fs::RawMode) -> u32 {
+    u32::from(st_mode)
+}
+
+#[cfg(unix)]
 pub(crate) fn chmod_volume_file_nofollow(path: &Path, mode: u32) -> std::io::Result<()> {
-    use rustix::fs::{Mode, OFlags, RawMode, fchmod};
+    use rustix::fs::{Mode, OFlags, fchmod};
     let fd = open_nofollow(path, OFlags::RDONLY | OFlags::NONBLOCK, Mode::empty())?;
-    fchmod(&fd, Mode::from_raw_mode((mode & 0o7777) as RawMode)).map_err(std::io::Error::from)
+    fchmod(&fd, mode_from_u32(mode)).map_err(std::io::Error::from)
 }
 
 #[cfg(not(unix))]
@@ -1125,12 +1139,12 @@ fn apply_fs_group_to_fd(
     readonly: bool,
     is_dir: bool,
 ) -> Result<(), KubeletError> {
-    use rustix::fs::{Gid, Mode, RawMode, fchmod, fchown, fstat};
+    use rustix::fs::{Gid, fchmod, fchown, fstat};
 
     let stat = fstat(fd).map_err(|errno| KubeletError::Io(errno.into()))?;
     fchown(fd, None, Some(Gid::from_raw(fs_group)))
         .map_err(|errno| KubeletError::Io(errno.into()))?;
-    let mut mode = u32::from(stat.st_mode);
+    let mut mode = stat_mode_u32(stat.st_mode);
     if is_dir {
         mode |= if readonly { 0o050 } else { 0o070 };
     } else {
@@ -1139,7 +1153,7 @@ fn apply_fs_group_to_fd(
             mode |= 0o010;
         }
     }
-    let _ = fchmod(fd, Mode::from_raw_mode((mode & 0o7777) as RawMode));
+    let _ = fchmod(fd, mode_from_u32(mode));
     Ok(())
 }
 
