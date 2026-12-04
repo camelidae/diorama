@@ -9,7 +9,10 @@ use crate::cni::DEFAULT_POD_CIDR;
 use crate::error::NetworkError;
 
 pub const DEFAULT_NFT_MASQ_TABLE: &str = "ryd-masq";
+pub const DEFAULT_NFT_FILTER_TABLE: &str = "ryd-filter";
 pub const MASQUERADE_COMMENT: &str = "ryd: pod masquerade";
+pub const MARTIAN_DROP_COMMENT: &str = "ryd: drop loopback martians";
+pub const LOOPBACK_CIDR: &str = "127.0.0.0/8";
 pub const IPTABLES_WAIT_SECONDS: &str = "5";
 
 /// Supported masquerade backend technology.
@@ -451,6 +454,232 @@ fn ensure_nftables_masquerade(
     Ok(())
 }
 
+/// Ensures loopback martian-drop rules (`127.0.0.0/8` on non-`lo` interfaces) are installed.
+///
+/// Prevents CVE-2020-8558 exposure when `route_localnet=1` is enabled on pod/bridge
+/// interfaces by dropping non-DNAT packets destined to or sourced from `127.0.0.0/8`
+/// arriving on any non-loopback interface.
+pub fn ensure_martian_drop() -> Result<MasqueradeBackend, NetworkError> {
+    let executor = SystemCommandExecutor;
+    let backend = detect_backend(None, &executor)?;
+    ensure_martian_drop_with_backend_and_executor(backend, &executor)?;
+    Ok(backend)
+}
+
+/// Ensures loopback martian-drop rules using a specific backend and command executor.
+pub fn ensure_martian_drop_with_backend_and_executor(
+    backend: MasqueradeBackend,
+    executor: &dyn CommandExecutor,
+) -> Result<(), NetworkError> {
+    match backend {
+        MasqueradeBackend::IpTables => ensure_iptables_martian_drop(executor),
+        MasqueradeBackend::Nftables => ensure_nftables_martian_drop(executor),
+    }
+}
+
+fn ensure_iptables_filter_input_rule(
+    rule_args: &[&str],
+    executor: &dyn CommandExecutor,
+) -> Result<(), NetworkError> {
+    let mut check_args = vec!["-w", IPTABLES_WAIT_SECONDS, "-t", "filter", "-C", "INPUT"];
+    check_args.extend_from_slice(rule_args);
+
+    let check_res =
+        executor
+            .run("iptables", &check_args)
+            .map_err(|e| NetworkError::MasqueradeError {
+                reason: format!("failed to execute iptables martian check: {e}"),
+            })?;
+
+    if check_res.success {
+        return Ok(());
+    }
+
+    let mut insert_args = vec![
+        "-w",
+        IPTABLES_WAIT_SECONDS,
+        "-t",
+        "filter",
+        "-I",
+        "INPUT",
+        "1",
+    ];
+    insert_args.extend_from_slice(rule_args);
+
+    let add_res =
+        executor
+            .run("iptables", &insert_args)
+            .map_err(|e| NetworkError::MasqueradeError {
+                reason: format!("failed to execute iptables martian insert: {e}"),
+            })?;
+
+    if !add_res.success {
+        return Err(NetworkError::MasqueradeError {
+            reason: format!(
+                "iptables: failed to add loopback martian drop rule: {}",
+                add_res.stderr
+            ),
+        });
+    }
+
+    Ok(())
+}
+
+fn ensure_iptables_martian_drop(executor: &dyn CommandExecutor) -> Result<(), NetworkError> {
+    let dst_rule = [
+        "!",
+        "-i",
+        "lo",
+        "-d",
+        LOOPBACK_CIDR,
+        "-m",
+        "conntrack",
+        "!",
+        "--ctstate",
+        "DNAT",
+        "-m",
+        "comment",
+        "--comment",
+        MARTIAN_DROP_COMMENT,
+        "-j",
+        "DROP",
+    ];
+    ensure_iptables_filter_input_rule(&dst_rule, executor)?;
+
+    let src_rule = [
+        "!",
+        "-i",
+        "lo",
+        "-s",
+        LOOPBACK_CIDR,
+        "-m",
+        "comment",
+        "--comment",
+        MARTIAN_DROP_COMMENT,
+        "-j",
+        "DROP",
+    ];
+    ensure_iptables_filter_input_rule(&src_rule, executor)?;
+
+    tracing::debug!(
+        component = "network",
+        "verified loopback martian drop rules (iptables)"
+    );
+    Ok(())
+}
+
+fn ensure_nft_filter_input_rule(
+    chain_stdout: &str,
+    match_expr: &str,
+    expr_args: &[&str],
+    comment_arg: &str,
+    label: &str,
+    executor: &dyn CommandExecutor,
+) -> Result<(), NetworkError> {
+    if chain_stdout.contains(match_expr) {
+        return Ok(());
+    }
+    let mut rule_args = vec![
+        "add",
+        "rule",
+        "ip",
+        DEFAULT_NFT_FILTER_TABLE,
+        "input",
+        "iifname",
+        "!=",
+        "\"lo\"",
+    ];
+    rule_args.extend_from_slice(expr_args);
+    rule_args.extend_from_slice(&["comment", comment_arg]);
+    let add_res = executor
+        .run("nft", &rule_args)
+        .map_err(|e| NetworkError::MasqueradeError {
+            reason: format!("failed to add nft {label} rule: {e}"),
+        })?;
+    if !add_res.success {
+        return Err(NetworkError::MasqueradeError {
+            reason: format!("nft add {label} rule failed: {}", add_res.stderr),
+        });
+    }
+    Ok(())
+}
+
+fn ensure_nftables_martian_drop(executor: &dyn CommandExecutor) -> Result<(), NetworkError> {
+    ensure_nft_object(
+        &["list", "table", "ip", DEFAULT_NFT_FILTER_TABLE],
+        &["add", "table", "ip", DEFAULT_NFT_FILTER_TABLE],
+        executor,
+    )?;
+
+    ensure_nft_object(
+        &["list", "chain", "ip", DEFAULT_NFT_FILTER_TABLE, "input"],
+        &[
+            "add",
+            "chain",
+            "ip",
+            DEFAULT_NFT_FILTER_TABLE,
+            "input",
+            "{ type filter hook input priority filter - 10; policy accept; }",
+        ],
+        executor,
+    )?;
+
+    let chain_out = executor
+        .run(
+            "nft",
+            &["list", "chain", "ip", DEFAULT_NFT_FILTER_TABLE, "input"],
+        )
+        .map_err(|e| NetworkError::MasqueradeError {
+            reason: format!("failed to list nft filter input chain: {e}"),
+        })?;
+
+    let comment_arg = format!("\"{MARTIAN_DROP_COMMENT}\"");
+    let dst_return_match = format!("ip daddr {LOOPBACK_CIDR} ct status dnat return");
+    ensure_nft_filter_input_rule(
+        &chain_out.stdout,
+        &dst_return_match,
+        &[
+            "ip",
+            "daddr",
+            LOOPBACK_CIDR,
+            "ct",
+            "status",
+            "dnat",
+            "return",
+        ],
+        &comment_arg,
+        "martian dst dnat return",
+        executor,
+    )?;
+
+    let dst_drop_match = format!("ip daddr {LOOPBACK_CIDR} drop");
+    ensure_nft_filter_input_rule(
+        &chain_out.stdout,
+        &dst_drop_match,
+        &["ip", "daddr", LOOPBACK_CIDR, "drop"],
+        &comment_arg,
+        "martian dst drop",
+        executor,
+    )?;
+
+    let src_match = format!("ip saddr {LOOPBACK_CIDR}");
+    ensure_nft_filter_input_rule(
+        &chain_out.stdout,
+        &src_match,
+        &["ip", "saddr", LOOPBACK_CIDR, "drop"],
+        &comment_arg,
+        "martian src drop",
+        executor,
+    )?;
+
+    tracing::debug!(
+        component = "network",
+        table = %DEFAULT_NFT_FILTER_TABLE,
+        "verified loopback martian drop rules (nftables)"
+    );
+    Ok(())
+}
+
 /// Cleans pod egress masquerade rules from the host system.
 ///
 /// Idempotent: repeated clean calls neither error nor flush unrelated NAT state.
@@ -590,8 +819,9 @@ pub fn prepare_node_network(
     crate::sysctl::ensure_ip_forward_in_root(root)?;
     crate::sysctl::ensure_route_localnet_in_root(root)?;
 
-    // 3. Masquerade
+    // 3. Martian drop filter and pod masquerade
     let backend = detect_backend(sysctl_root, executor)?;
+    ensure_martian_drop_with_backend_and_executor(backend, executor)?;
     ensure_pod_masquerade_with_backend_and_executor(cidr, backend, executor)?;
 
     Ok(NetworkPreparationReport {
@@ -716,6 +946,65 @@ impl MockCommandExecutor {
     }
 
     #[must_use]
+    pub fn has_iptables_martian_drop_rules(&self) -> bool {
+        let rules = self.iptables_rules.lock().unwrap();
+        let has_dst = rules.iter().any(|r| {
+            r.contains(MARTIAN_DROP_COMMENT)
+                && r.contains(LOOPBACK_CIDR)
+                && r.contains("-d")
+                && r.contains("! -i lo")
+        });
+        let has_src = rules.iter().any(|r| {
+            r.contains(MARTIAN_DROP_COMMENT)
+                && r.contains(LOOPBACK_CIDR)
+                && r.contains("-s")
+                && r.contains("! -i lo")
+        });
+        has_dst && has_src
+    }
+
+    #[must_use]
+    pub fn iptables_martian_drop_rule_count(&self) -> usize {
+        self.iptables_rules
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|r| r.contains(MARTIAN_DROP_COMMENT))
+            .count()
+    }
+
+    #[must_use]
+    pub fn has_nft_martian_drop_rules(&self) -> bool {
+        let rules = self.nft_rules.lock().unwrap();
+        let return_idx = rules.iter().position(|r| {
+            r.contains(MARTIAN_DROP_COMMENT)
+                && r.contains(&format!("ip daddr {LOOPBACK_CIDR} ct status dnat return"))
+                && r.contains("iifname != \"lo\"")
+        });
+        let drop_idx = rules.iter().position(|r| {
+            r.contains(MARTIAN_DROP_COMMENT)
+                && r.contains(&format!("ip daddr {LOOPBACK_CIDR} drop"))
+                && r.contains("iifname != \"lo\"")
+        });
+        let has_src = rules.iter().any(|r| {
+            r.contains(MARTIAN_DROP_COMMENT)
+                && r.contains(&format!("ip saddr {LOOPBACK_CIDR}"))
+                && r.contains("iifname != \"lo\"")
+        });
+        matches!((return_idx, drop_idx), (Some(ret), Some(drp)) if ret < drp) && has_src
+    }
+
+    #[must_use]
+    pub fn nft_martian_drop_rule_count(&self) -> usize {
+        self.nft_rules
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|r| r.contains(MARTIAN_DROP_COMMENT))
+            .count()
+    }
+
+    #[must_use]
     pub fn unrelated_nat_rules_count(&self) -> usize {
         self.unrelated_nat_rules.lock().unwrap().len()
     }
@@ -833,7 +1122,7 @@ impl MockCommandExecutor {
             });
         }
 
-        if args.contains(&"-A") {
+        if args.contains(&"-A") || args.contains(&"-I") {
             rules.push(cmd_str.to_string());
             return Ok(CommandOutput {
                 success: true,

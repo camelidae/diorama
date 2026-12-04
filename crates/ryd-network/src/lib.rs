@@ -27,12 +27,13 @@ pub use ip::{
 };
 pub use ipv6::{disable_ipv6_sysctls, disable_ipv6_sysctls_in_root, is_ignorable_sysctl_error};
 pub use masquerade::{
-    CommandExecutor, CommandOutput, DEFAULT_NFT_MASQ_TABLE, EgressDecision, IPTABLES_WAIT_SECONDS,
-    MASQUERADE_COMMENT, MasqueradeBackend, MockCommandExecutor, NetworkPreparationReport,
-    SystemCommandExecutor, clean_pod_masquerade, clean_pod_masquerade_with_backend_and_executor,
-    detect_backend, ensure_cross_node_routes, ensure_pod_masquerade,
-    ensure_pod_masquerade_with_backend_and_executor, evaluate_egress_traffic, ip_in_cidr,
-    ipv4_in_cidr, ipv6_in_cidr, prepare_node_network,
+    CommandExecutor, CommandOutput, DEFAULT_NFT_FILTER_TABLE, DEFAULT_NFT_MASQ_TABLE,
+    EgressDecision, IPTABLES_WAIT_SECONDS, LOOPBACK_CIDR, MARTIAN_DROP_COMMENT, MASQUERADE_COMMENT,
+    MasqueradeBackend, MockCommandExecutor, NetworkPreparationReport, SystemCommandExecutor,
+    clean_pod_masquerade, clean_pod_masquerade_with_backend_and_executor, detect_backend,
+    ensure_cross_node_routes, ensure_martian_drop, ensure_martian_drop_with_backend_and_executor,
+    ensure_pod_masquerade, ensure_pod_masquerade_with_backend_and_executor,
+    evaluate_egress_traffic, ip_in_cidr, ipv4_in_cidr, ipv6_in_cidr, prepare_node_network,
 };
 pub use model::{
     DEFAULT_MTU, FALLBACK_NAMESERVERS, INSTANCE_METADATA_SERVICE_IP, InterfaceCandidate,

@@ -6,8 +6,8 @@ use std::sync::Arc;
 use ryd_network::{CommandExecutor, DEFAULT_POD_CIDR, MASQUERADE_COMMENT, MockCommandExecutor};
 use ryd_proxy::{
     DataplaneProber, DataplaneReconciler, EndpointItem, EndpointPort, EndpointSliceDefinition,
-    FirewallSnapshot, KubeProxyOptions, Protocol, ProxyMode, ProxyService, ServiceDefinition,
-    ServicePort, ServiceType,
+    FirewallSnapshot, IptablesDataplane, KubeProxyOptions, NftablesDataplane, Protocol, ProxyMode,
+    ProxyService, ServiceDefinition, ServicePort, ServiceRoutingTable, ServiceType,
 };
 use tempfile::TempDir;
 
@@ -536,4 +536,73 @@ async fn test_repeated_backend_churn_and_scaling_reconciliation() {
     }
 
     service.stop();
+}
+
+#[test]
+fn test_dataplane_apply_rules_installs_loopback_martian_drop_rules() {
+    let table = ServiceRoutingTable::new();
+
+    let ip_mock = MockCommandExecutor::new_iptables_host();
+    let ip_rules = IptablesDataplane::generate_rules(&table);
+    IptablesDataplane::apply_rules(&ip_rules, &ip_mock).expect("apply iptables rules");
+    assert!(ip_mock.has_iptables_martian_drop_rules());
+
+    let nft_mock = MockCommandExecutor::new_nftables_host();
+    let nft_rules = NftablesDataplane::generate_rules(&table);
+    NftablesDataplane::apply_rules(&nft_rules, &nft_mock).expect("apply nftables rules");
+    assert!(nft_mock.has_nft_martian_drop_rules());
+}
+
+struct FailingMartianDropExecutor {
+    inner: MockCommandExecutor,
+}
+
+impl CommandExecutor for FailingMartianDropExecutor {
+    fn run(
+        &self,
+        program: &str,
+        args: &[&str],
+    ) -> Result<ryd_network::CommandOutput, std::io::Error> {
+        if (program == "iptables" && args.contains(&"filter"))
+            || (program == "nft" && args.contains(&"ryd-filter"))
+        {
+            return Ok(ryd_network::CommandOutput {
+                success: false,
+                stdout: String::new(),
+                stderr: "martian drop rule installation failed".to_string(),
+            });
+        }
+        self.inner.run(program, args)
+    }
+}
+
+#[test]
+fn test_dataplane_apply_rules_propagates_martian_drop_failures() {
+    let table = ServiceRoutingTable::new();
+
+    let failing_ip = FailingMartianDropExecutor {
+        inner: MockCommandExecutor::new_iptables_host(),
+    };
+    let ip_rules = IptablesDataplane::generate_rules(&table);
+    let ip_err = IptablesDataplane::apply_rules(&ip_rules, &failing_ip)
+        .expect_err("iptables apply_rules must propagate martian drop failure");
+    assert!(
+        ip_err
+            .to_string()
+            .contains("martian drop rule installation failed"),
+        "unexpected iptables error: {ip_err}"
+    );
+
+    let failing_nft = FailingMartianDropExecutor {
+        inner: MockCommandExecutor::new_nftables_host(),
+    };
+    let nft_rules = NftablesDataplane::generate_rules(&table);
+    let nft_err = NftablesDataplane::apply_rules(&nft_rules, &failing_nft)
+        .expect_err("nftables apply_rules must propagate martian drop failure");
+    assert!(
+        nft_err
+            .to_string()
+            .contains("martian drop rule installation failed"),
+        "unexpected nftables error: {nft_err}"
+    );
 }
