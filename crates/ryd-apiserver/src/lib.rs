@@ -15,6 +15,7 @@ pub mod openapi;
 pub mod pdb;
 pub mod peer_proxy;
 pub mod pki;
+pub mod pod_security;
 pub mod quota;
 pub mod rbac;
 pub mod service;

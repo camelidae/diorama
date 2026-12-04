@@ -14,6 +14,8 @@ mod conformance_c08;
 mod https_gateway;
 #[path = "patch_put_scale.rs"]
 mod patch_put_scale;
+#[path = "pod_security.rs"]
+mod pod_security;
 #[path = "service_account_tokens.rs"]
 mod service_account_tokens;
 #[path = "service_allocation.rs"]

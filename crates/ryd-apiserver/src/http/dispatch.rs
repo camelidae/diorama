@@ -118,16 +118,17 @@ pub(crate) async fn dispatch(
     }
     if method == Method::PUT {
         let doc = decode_body(content_type, query, body, path)?;
-        return replace(client, path, query, doc).await.map(ok_json);
+        let res = replace(client, path, query, doc).await?;
+        return Ok(attach_pod_security_warnings(client, path, ok_json(res)).await);
     }
     if method == Method::PATCH {
-        return patch(client, path, content_type, query, body)
-            .await
-            .map(ok_json);
+        let res = patch(client, path, content_type, query, body).await?;
+        return Ok(attach_pod_security_warnings(client, path, ok_json(res)).await);
     }
     if method == Method::POST {
         let doc = decode_body(content_type, query, body, path)?;
-        return create(client, path, query, doc).await.map(created_json);
+        let res = create(client, path, query, doc).await?;
+        return Ok(attach_pod_security_warnings(client, path, created_json(res)).await);
     }
     Ok(status_outcome(
         http::StatusCode::METHOD_NOT_ALLOWED,
@@ -2443,6 +2444,34 @@ fn created_json(body: Value) -> Outcome {
     }
 }
 
+async fn attach_pod_security_warnings(
+    client: &KubernetesApiClient,
+    path: &ResourcePath,
+    mut outcome: Outcome,
+) -> Outcome {
+    let Some(namespace) = &path.namespace else {
+        return outcome;
+    };
+    let Payload::Json(ref doc) = outcome.body else {
+        return outcome;
+    };
+    let warning = if path.group.is_empty() && path.resource == "pods" {
+        client.pod_security_warnings(namespace, doc).await
+    } else if let Some(synthetic) =
+        crate::pod_security::extract_pod_template(&path.group, &path.resource, doc)
+    {
+        client.pod_security_warnings(namespace, &synthetic).await
+    } else {
+        None
+    };
+    if let Some(w) = warning
+        && let Ok(val) = http::header::HeaderValue::from_str(&w)
+    {
+        outcome.headers.push((http::header::WARNING, val));
+    }
+    outcome
+}
+
 fn status_outcome(status: http::StatusCode, reason: &str, message: &str) -> Outcome {
     Outcome {
         status,
@@ -2645,7 +2674,7 @@ async fn subresource_dispatch(
                         KubernetesApiClient::default_container_spec(c);
                     }
                 }
-                client
+                let res = client
                     .update_pod_subresource_options(
                         namespace,
                         name,
@@ -2653,8 +2682,8 @@ async fn subresource_dispatch(
                         is_dry_run(query),
                         Some("ephemeralcontainers"),
                     )
-                    .await
-                    .map(ok_json)
+                    .await?;
+                Ok(attach_pod_security_warnings(client, path, ok_json(res)).await)
             },
             _ => Ok(status_outcome(
                 http::StatusCode::METHOD_NOT_ALLOWED,
