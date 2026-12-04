@@ -100,7 +100,11 @@ async fn tls_request_raw(
     );
     tls.write_all(req.as_bytes()).await.unwrap();
     let mut response = Vec::new();
-    tls.read_to_end(&mut response).await.unwrap();
+    match tls.read_to_end(&mut response).await {
+        Ok(_) => {},
+        Err(err) if err.kind() == std::io::ErrorKind::UnexpectedEof && !response.is_empty() => {},
+        Err(err) => panic!("tls read failed: {err}"),
+    }
     let text = String::from_utf8_lossy(&response).to_string();
     let status = text
         .lines()
@@ -1231,6 +1235,246 @@ async fn conformance_pod_resize_null_request_key_pruned() {
     let updated: Value = serde_json::from_str(&body).unwrap();
     let requests = updated.pointer("/spec/containers/0/resources/requests");
     assert!(requests.is_none() || requests == Some(&Value::Null));
+
+    server.stop().await;
+}
+
+async fn bearer_request(
+    addr: std::net::SocketAddr,
+    pki: &std::path::Path,
+    token: &str,
+    method: &str,
+    path: &str,
+    extra_headers: &str,
+    body: &str,
+) -> (u16, Value) {
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+    let mut roots = RootCertStore::empty();
+    for cert in load_certs(&pki.join("ca.crt")) {
+        roots.add(cert).unwrap();
+    }
+    let config = rustls::ClientConfig::builder()
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+    let connector = TlsConnector::from(Arc::new(config));
+    let tcp = TcpStream::connect(addr).await.unwrap();
+    let server_name = ServerName::try_from("127.0.0.1").unwrap();
+    let mut tls = connector.connect(server_name, tcp).await.unwrap();
+    let req = format!(
+        "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer {token}\r\nAccept: application/json\r\nContent-Type: application/json\r\nContent-Length: {}\r\n{extra_headers}Connection: close\r\n\r\n{body}",
+        body.len()
+    );
+    tls.write_all(req.as_bytes()).await.unwrap();
+    let mut response = Vec::new();
+    match tls.read_to_end(&mut response).await {
+        Ok(_) => {},
+        Err(err) if err.kind() == std::io::ErrorKind::UnexpectedEof && !response.is_empty() => {},
+        Err(err) => panic!("tls read failed: {err}"),
+    }
+    let text = String::from_utf8_lossy(&response).to_string();
+    let status = text
+        .lines()
+        .next()
+        .and_then(|line| line.split_whitespace().nth(1))
+        .and_then(|code| code.parse().ok())
+        .unwrap_or(0);
+    let body_start = text.find("\r\n\r\n").map_or(0, |i| i + 4);
+    (status, parse_json(&text[body_start..]))
+}
+
+async fn issue_sa_token(server: &TestServer, namespace: &str) -> String {
+    let (s, _) = server
+        .request(
+            "POST",
+            "/api/v1/namespaces",
+            &json!({"metadata": {"name": namespace}}).to_string(),
+        )
+        .await;
+    assert_eq!(s, 201);
+
+    let tr_req = json!({
+        "apiVersion": "authentication.k8s.io/v1",
+        "kind": "TokenRequest",
+        "spec": { "audiences": ["https://kubernetes.default.svc"], "expirationSeconds": 3600 }
+    });
+    let (s, tr_resp) = server
+        .request(
+            "POST",
+            &format!("/api/v1/namespaces/{namespace}/serviceaccounts/default/token"),
+            &tr_req.to_string(),
+        )
+        .await;
+    assert_eq!(s, 201);
+    tr_resp["status"]["token"].as_str().unwrap().to_string()
+}
+
+#[tokio::test]
+async fn unprivileged_sa_gets_403_on_sar_and_token_review() {
+    let server = TestServer::start().await;
+    let token = issue_sa_token(&server, "f7-sar-ns").await;
+
+    let (s, _) = bearer_request(
+        server.addr,
+        &server.pki_dir,
+        &token,
+        "POST",
+        "/apis/authentication.k8s.io/v1/tokenreviews",
+        "",
+        &json!({"apiVersion":"authentication.k8s.io/v1","kind":"TokenReview","spec":{"token":token}}).to_string(),
+    )
+    .await;
+    assert_eq!(s, 403, "unprivileged SA must get 403 on TokenReview");
+
+    let sar_body = json!({
+        "apiVersion": "authorization.k8s.io/v1",
+        "kind": "SubjectAccessReview",
+        "spec": { "resourceAttributes": { "verb": "get", "resource": "pods" }, "user": "alice" }
+    })
+    .to_string();
+    let (s, _) = bearer_request(
+        server.addr,
+        &server.pki_dir,
+        &token,
+        "POST",
+        "/apis/authorization.k8s.io/v1/subjectaccessreviews",
+        "",
+        &sar_body,
+    )
+    .await;
+    assert_eq!(
+        s, 403,
+        "unprivileged SA must get 403 on SubjectAccessReview"
+    );
+
+    let (s, _) = bearer_request(
+        server.addr,
+        &server.pki_dir,
+        &token,
+        "POST",
+        "/apis/authorization.k8s.io/v1/namespaces/f7-sar-ns/localsubjectaccessreviews",
+        "",
+        &sar_body,
+    )
+    .await;
+    assert_eq!(
+        s, 403,
+        "unprivileged SA must get 403 on LocalSubjectAccessReview"
+    );
+
+    let (s, _) = bearer_request(
+        server.addr,
+        &server.pki_dir,
+        &token,
+        "POST",
+        "/apis/authorization.k8s.io/v1/selfsubjectaccessreviews",
+        "",
+        &json!({"apiVersion":"authorization.k8s.io/v1","kind":"SelfSubjectAccessReview","spec":{"resourceAttributes":{"verb":"get","resource":"pods"}}}).to_string(),
+    )
+    .await;
+    assert_eq!(
+        s, 201,
+        "unprivileged SA may still create SelfSubjectAccessReview"
+    );
+
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn pods_exec_http_requires_create_verb() {
+    let server = TestServer::start().await;
+    let token = issue_sa_token(&server, "f7-exec-ns").await;
+
+    let role = json!({
+        "apiVersion": "rbac.authorization.k8s.io/v1",
+        "kind": "Role",
+        "metadata": { "name": "exec-get-only", "namespace": "f7-exec-ns" },
+        "rules": [{ "apiGroups": [""], "resources": ["pods/exec"], "verbs": ["get"] }]
+    });
+    let (s, _) = server
+        .request(
+            "POST",
+            "/apis/rbac.authorization.k8s.io/v1/namespaces/f7-exec-ns/roles",
+            &role.to_string(),
+        )
+        .await;
+    assert_eq!(s, 201);
+
+    let binding = json!({
+        "apiVersion": "rbac.authorization.k8s.io/v1",
+        "kind": "RoleBinding",
+        "metadata": { "name": "exec-get-only", "namespace": "f7-exec-ns" },
+        "roleRef": { "apiGroup": "rbac.authorization.k8s.io", "kind": "Role", "name": "exec-get-only" },
+        "subjects": [{ "kind": "ServiceAccount", "name": "default", "namespace": "f7-exec-ns" }]
+    });
+    let (s, _) = server
+        .request(
+            "POST",
+            "/apis/rbac.authorization.k8s.io/v1/namespaces/f7-exec-ns/rolebindings",
+            &binding.to_string(),
+        )
+        .await;
+    assert_eq!(s, 201);
+
+    let (s, _) = bearer_request(
+        server.addr,
+        &server.pki_dir,
+        &token,
+        "GET",
+        "/api/v1/namespaces/f7-exec-ns/pods/missing-pod/exec?command=true&stdout=true",
+        "Upgrade: websocket\r\nConnection: Upgrade\r\n",
+        "",
+    )
+    .await;
+    assert_eq!(s, 403, "pods/exec must reject `get`-only Role with 403");
+
+    // Grant `create` on pods/exec (and `get` on pods so get_pod reaches 404) -> passes authz
+    let create_role = json!({
+        "apiVersion": "rbac.authorization.k8s.io/v1",
+        "kind": "Role",
+        "metadata": { "name": "exec-creator", "namespace": "f7-exec-ns" },
+        "rules": [
+            { "apiGroups": [""], "resources": ["pods/exec"], "verbs": ["create"] },
+            { "apiGroups": [""], "resources": ["pods"], "verbs": ["get"] }
+        ]
+    });
+    let (s, _) = server
+        .request(
+            "POST",
+            "/apis/rbac.authorization.k8s.io/v1/namespaces/f7-exec-ns/roles",
+            &create_role.to_string(),
+        )
+        .await;
+    assert_eq!(s, 201);
+    let create_binding = json!({
+        "apiVersion": "rbac.authorization.k8s.io/v1",
+        "kind": "RoleBinding",
+        "metadata": { "name": "exec-creator", "namespace": "f7-exec-ns" },
+        "roleRef": { "apiGroup": "rbac.authorization.k8s.io", "kind": "Role", "name": "exec-creator" },
+        "subjects": [{ "kind": "ServiceAccount", "name": "default", "namespace": "f7-exec-ns" }]
+    });
+    let (s, _) = server
+        .request(
+            "POST",
+            "/apis/rbac.authorization.k8s.io/v1/namespaces/f7-exec-ns/rolebindings",
+            &create_binding.to_string(),
+        )
+        .await;
+    assert_eq!(s, 201);
+
+    let (s, _) = bearer_request(
+        server.addr,
+        &server.pki_dir,
+        &token,
+        "GET",
+        "/api/v1/namespaces/f7-exec-ns/pods/missing-pod/exec?command=true&stdout=true",
+        "Upgrade: websocket\r\nConnection: Upgrade\r\n",
+        "",
+    )
+    .await;
+    assert_eq!(
+        s, 404,
+        "pods/exec with `create` passes authz and reaches 404"
+    );
 
     server.stop().await;
 }

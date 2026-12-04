@@ -528,17 +528,9 @@ impl RbacAuthorizer {
         self.add_cluster_role_binding(ClusterRoleBinding {
             name: "system:auth-delegator".to_string(),
             role_ref: "system:auth-delegator".to_string(),
-            subjects: vec![
-                Subject::Group {
-                    name: "system:serviceaccounts".to_string(),
-                },
-                Subject::Group {
-                    name: "system:nodes".to_string(),
-                },
-                Subject::Group {
-                    name: "system:authenticated".to_string(),
-                },
-            ],
+            subjects: vec![Subject::Group {
+                name: "system:nodes".to_string(),
+            }],
         });
 
         self.add_cluster_role_binding(ClusterRoleBinding {
@@ -995,7 +987,7 @@ mod tests {
     }
 
     #[test]
-    fn authenticated_service_accounts_may_create_token_reviews_and_self_subject_reviews() {
+    fn authenticated_service_accounts_cannot_create_delegated_reviews_but_may_self_review() {
         let authorizer = RbacAuthorizer::new();
         let groups = [
             "system:serviceaccounts".to_string(),
@@ -1004,8 +996,8 @@ mod tests {
         ];
         let sa_user = "system:serviceaccount:prod:web-sa";
 
-        // 1. TokenReview (granted via system:auth-delegator)
-        assert!(authorizer.authorize(&AuthzRequest {
+        // 1. TokenReview and SubjectAccessReview require explicit system:auth-delegator grant
+        assert!(!authorizer.authorize(&AuthzRequest {
             username: sa_user,
             groups: &groups,
             verb: "create",
@@ -1014,14 +1006,30 @@ mod tests {
             namespace: None,
             resource_name: None,
         }));
-
-        // Also works with implicit groups if groups slice is empty
-        assert!(authorizer.authorize(&AuthzRequest {
+        assert!(!authorizer.authorize(&AuthzRequest {
             username: sa_user,
             groups: &[],
             verb: "create",
             api_group: "authentication.k8s.io",
             resource: "tokenreviews",
+            namespace: None,
+            resource_name: None,
+        }));
+        assert!(!authorizer.authorize(&AuthzRequest {
+            username: sa_user,
+            groups: &groups,
+            verb: "create",
+            api_group: "authorization.k8s.io",
+            resource: "subjectaccessreviews",
+            namespace: None,
+            resource_name: None,
+        }));
+        assert!(!authorizer.authorize(&AuthzRequest {
+            username: "alice",
+            groups: &["system:authenticated".to_string()],
+            verb: "create",
+            api_group: "authorization.k8s.io",
+            resource: "subjectaccessreviews",
             namespace: None,
             resource_name: None,
         }));
