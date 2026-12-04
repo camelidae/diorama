@@ -89,26 +89,25 @@ pub(crate) async fn serve(
                 let shutdown_rx = shutdown.clone();
                 connections.spawn(async move {
                     let mut buf = [0u8; 1];
-                    let is_tls = match stream.peek(&mut buf).await {
-                        Ok(n) if n > 0 => buf[0] == 0x16,
-                        _ => false,
-                    };
-                    if is_tls {
-                        let Ok(Ok(tls)) =
-                            tokio::time::timeout(Duration::from_secs(10), acceptor.accept(stream)).await
-                        else {
-                            return;
-                        };
-                        let peer = tls
-                            .get_ref()
-                            .1
-                            .peer_certificates()
-                            .and_then(|chain| chain.first())
-                            .and_then(|cert| tls::identity_from_der(cert.as_ref()));
-                        serve_connection(TokioIo::new(tls), service, peer, shutdown_rx).await;
-                    } else {
-                        serve_connection(TokioIo::new(stream), service, None, shutdown_rx).await;
+                    let is_tls_client_hello = matches!(
+                        tokio::time::timeout(Duration::from_secs(10), stream.peek(&mut buf)).await,
+                        Ok(Ok(n)) if n > 0 && buf[0] == 0x16
+                    );
+                    if !is_tls_client_hello {
+                        return;
                     }
+                    let Ok(Ok(tls)) =
+                        tokio::time::timeout(Duration::from_secs(10), acceptor.accept(stream)).await
+                    else {
+                        return;
+                    };
+                    let peer = tls
+                        .get_ref()
+                        .1
+                        .peer_certificates()
+                        .and_then(|chain| chain.first())
+                        .and_then(|cert| tls::identity_from_der(cert.as_ref()));
+                    serve_connection(TokioIo::new(tls), service, peer, shutdown_rx).await;
                 });
             }
         }
