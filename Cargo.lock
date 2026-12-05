@@ -3962,7 +3962,7 @@ version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "pem 4.0.0",
- "pkcs8 0.10.2",
+ "pkcs8 0.11.0",
  "rcgen",
  "serde",
  "serde_json",
