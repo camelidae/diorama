@@ -1,4 +1,15 @@
-use ryd_sdk::{default_cluster_config, start_cluster};
+use ryd_sdk::{ClusterMode, default_cluster_config, full_node_cluster_config, start_cluster};
+
+#[test]
+fn cluster_config_helpers_set_expected_modes() {
+    let control_plane = default_cluster_config();
+    assert_eq!(control_plane.mode, ClusterMode::ControlPlane);
+
+    let full_node = full_node_cluster_config();
+    assert_eq!(full_node.mode, ClusterMode::FullNode);
+    assert_eq!(full_node.bind_address, "127.0.0.1");
+    assert_eq!(full_node.port, 0);
+}
 
 #[test]
 fn embedded_cluster_starts_exposes_credentials_and_stops_idempotently() {

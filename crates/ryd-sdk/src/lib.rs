@@ -2,6 +2,8 @@
 // extern/unsafe glue that bridges Rust types across the C ABI.
 #![allow(unsafe_code)]
 
+mod full_node;
+
 use std::net::{IpAddr, SocketAddr, TcpListener};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -20,7 +22,7 @@ use tokio::task::JoinHandle;
 uniffi::setup_scaffolding!();
 
 const STARTUP_TIMEOUT: Duration = Duration::from_secs(30);
-const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(10);
+const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(15);
 const POLL_INTERVAL: Duration = Duration::from_millis(20);
 
 /// Errors returned by the `ryd` polyglot SDK.
@@ -48,6 +50,15 @@ impl From<std::io::Error> for SdkError {
     }
 }
 
+/// Execution mode for an embedded `ryd` cluster.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum ClusterMode {
+    /// Runs the control plane only (datastore, PKI, API server, controller manager).
+    ControlPlane,
+    /// Runs a full single-node cluster including the `oci-lib` CRI runtime and kubelet.
+    FullNode,
+}
+
 /// Configuration for launching an embedded `ryd` Kubernetes cluster.
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct ClusterConfig {
@@ -60,9 +71,11 @@ pub struct ClusterConfig {
     pub port: u16,
     /// Cluster name written into the generated kubeconfig.
     pub cluster_name: String,
+    /// Execution mode (`ControlPlane` or `FullNode`).
+    pub mode: ClusterMode,
 }
 
-/// Returns the default embedded cluster configuration (`127.0.0.1`, ephemeral port).
+/// Returns the default embedded cluster configuration (`127.0.0.1`, ephemeral port, control plane only).
 #[uniffi::export]
 pub fn default_cluster_config() -> ClusterConfig {
     ClusterConfig {
@@ -70,6 +83,16 @@ pub fn default_cluster_config() -> ClusterConfig {
         bind_address: "127.0.0.1".to_string(),
         port: 0,
         cluster_name: "ryd".to_string(),
+        mode: ClusterMode::ControlPlane,
+    }
+}
+
+/// Returns an embedded cluster configuration with a full OCI node runtime (`ClusterMode::FullNode`).
+#[uniffi::export]
+pub fn full_node_cluster_config() -> ClusterConfig {
+    ClusterConfig {
+        mode: ClusterMode::FullNode,
+        ..default_cluster_config()
     }
 }
 
@@ -165,28 +188,7 @@ pub fn start_cluster(config: ClusterConfig) -> Result<Arc<ClusterHandle>, SdkErr
     apiserver_cfg.bind_address = bind_ip;
     apiserver_cfg.secure_port = port;
     let apiserver_service = Arc::new(ApiserverService::new(apiserver_cfg, storage));
-
-    let controller_cfg = ControllerManagerConfig::default_for_pki(&pki_dir, bind_ip);
-    let controller_service =
-        ControllerManagerService::new(controller_cfg, apiserver_service.clone());
-
-    let supervisor = Supervisor::new(vec![
-        ApiserverAdapter::registration(
-            "apiserver",
-            (*apiserver_service).clone(),
-            Vec::new(),
-            STARTUP_TIMEOUT,
-        ),
-        ControllerManagerAdapter::registration(
-            "controller-manager",
-            controller_service,
-            vec!["apiserver".to_string()],
-            STARTUP_TIMEOUT,
-        ),
-    ])
-    .map_err(|err| SdkError::Startup {
-        reason: err.to_string(),
-    })?;
+    let supervisor = build_supervisor(&config, &root_dir, &pki_dir, bind_ip, &apiserver_service)?;
 
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
@@ -197,13 +199,22 @@ pub fn start_cluster(config: ClusterConfig) -> Result<Arc<ClusterHandle>, SdkErr
     let bound_addr = match wait_for_apiserver(&runtime, &apiserver_service, &supervisor_task) {
         Ok(addr) => addr,
         Err(err) => {
-            stop_handle.stop();
-            block_on_safe(&runtime, async {
-                let _ = tokio::time::timeout(SHUTDOWN_TIMEOUT, supervisor_task).await;
-            });
+            abort_startup(&runtime, &stop_handle, supervisor_task);
             return Err(err);
         },
     };
+
+    if config.mode == ClusterMode::FullNode
+        && let Err(err) = full_node::wait_for_node_ready(
+            &runtime,
+            &apiserver_service,
+            &config.cluster_name,
+            &supervisor_task,
+        )
+    {
+        abort_startup(&runtime, &stop_handle, supervisor_task);
+        return Err(err);
+    }
 
     let api_server_url = format!("https://{bound_addr}");
     let ca_cert_pem = std::fs::read_to_string(pki_dir.join("ca.crt"))?;
@@ -229,6 +240,48 @@ pub fn start_cluster(config: ClusterConfig) -> Result<Arc<ClusterHandle>, SdkErr
             _temp_dir: temp_dir,
         })),
     }))
+}
+
+fn build_supervisor(
+    config: &ClusterConfig,
+    root_dir: &Path,
+    pki_dir: &Path,
+    bind_ip: IpAddr,
+    apiserver_service: &Arc<ApiserverService>,
+) -> Result<Supervisor, SdkError> {
+    let controller_cfg = ControllerManagerConfig::default_for_pki(pki_dir, bind_ip);
+    let controller_service =
+        ControllerManagerService::new(controller_cfg, apiserver_service.clone());
+
+    let mut registrations = vec![
+        ApiserverAdapter::registration(
+            "apiserver",
+            (**apiserver_service).clone(),
+            Vec::new(),
+            STARTUP_TIMEOUT,
+        ),
+        ControllerManagerAdapter::registration(
+            "controller-manager",
+            controller_service,
+            vec!["apiserver".to_string()],
+            STARTUP_TIMEOUT,
+        ),
+    ];
+
+    if config.mode == ClusterMode::FullNode {
+        full_node::register_full_node_components(
+            &mut registrations,
+            root_dir,
+            pki_dir,
+            &config.cluster_name,
+            bind_ip,
+            apiserver_service,
+        )?;
+    }
+
+    Supervisor::new(registrations).map_err(|err| SdkError::Startup {
+        reason: err.to_string(),
+    })
 }
 
 fn resolve_data_dir(data_dir: Option<&str>) -> Result<(PathBuf, Option<TempDir>), SdkError> {
@@ -288,6 +341,17 @@ fn wait_for_apiserver(
             tokio::time::sleep(POLL_INTERVAL).await;
         }
     })
+}
+
+fn abort_startup(
+    runtime: &Runtime,
+    stop_handle: &StopHandle,
+    supervisor_task: JoinHandle<SupervisorReport>,
+) {
+    stop_handle.stop();
+    block_on_safe(runtime, async {
+        let _ = tokio::time::timeout(SHUTDOWN_TIMEOUT, supervisor_task).await;
+    });
 }
 
 fn shutdown_runtime(mut rt: ClusterRuntime) -> Result<(), SdkError> {
