@@ -1,0 +1,33 @@
+[package]
+name = "ryd-sdk"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+autotests = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[[bin]]
+name = "uniffi-bindgen"
+path = "src/bin/uniffi_bindgen.rs"
+
+[dependencies]
+base64 = "=0.22.1"
+ryd-apiserver = { version = "=0.1.0", path = "../ryd-apiserver" }
+ryd-controller = { version = "=0.1.0", path = "../ryd-controller" }
+ryd-datastore = { version = "=0.1.0", path = "../ryd-datastore" }
+ryd-pki = { version = "=0.1.0", path = "../ryd-pki" }
+ryd-supervisor = { version = "=0.1.0", path = "../ryd-supervisor" }
+tempfile = "=3.27.0"
+thiserror = "=2.0.21"
+tokio = { version = "=1.54.1", features = ["rt-multi-thread", "sync", "time"] }
+uniffi = { version = "=0.33.0", features = ["cli"] }
+
+[lints]
+workspace = true
+
+[[test]]
+name = "suite"
+path = "tests/suite.rs"
