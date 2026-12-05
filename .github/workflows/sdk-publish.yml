@@ -27,15 +27,15 @@ jobs:
         include:
           - runner: ubuntu-latest
             target: x86_64-unknown-linux-gnu
-            jna_platform: linux-x86-64
+            platform: linux-x86_64
             lib_name: libryd_sdk.so
           - runner: ubuntu-24.04-arm
             target: aarch64-unknown-linux-gnu
-            jna_platform: linux-aarch64
+            platform: linux-aarch64
             lib_name: libryd_sdk.so
           - runner: macos-14
             target: aarch64-apple-darwin
-            jna_platform: darwin-aarch64
+            platform: macos-aarch64
             lib_name: libryd_sdk.dylib
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -44,16 +44,39 @@ jobs:
       - uses: $/.github/actions/setup-rust
         with:
           cache-key: sdk-${{ matrix.target }}
-      - name: Build ryd-sdk release library
-        run: cargo build --locked --release -p ryd-sdk --target ${{ matrix.target }}
-      - name: Stage native artifact
+      - name: Ensure zstd is installed
+        env:
+          RUNNER_OS: ${{ runner.os }}
         run: |
-          mkdir -p "dist-native/${{ matrix.jna_platform }}"
-          cp "target/${{ matrix.target }}/release/${{ matrix.lib_name }}" "dist-native/${{ matrix.jna_platform }}/${{ matrix.lib_name }}"
+          if ! command -v zstd >/dev/null 2>&1; then
+            if [ "$RUNNER_OS" = "macOS" ]; then
+              brew install zstd
+            else
+              sudo apt-get update && sudo apt-get install -y zstd
+            fi
+          fi
+      - name: Build ryd-sdk dist library
+        env:
+          TARGET: ${{ matrix.target }}
+        run: cargo build --locked --profile dist -p ryd-sdk --target "$TARGET"
+      - name: Compress and stage native artifact
+        env:
+          TARGET: ${{ matrix.target }}
+          PLATFORM: ${{ matrix.platform }}
+          LIB_NAME: ${{ matrix.lib_name }}
+        run: |
+          mkdir -p "dist-native/$PLATFORM"
+          src="target/$TARGET/dist/$LIB_NAME"
+          zstd -19 -f "$src" -o "dist-native/$PLATFORM/$LIB_NAME.zst"
+          if command -v sha256sum >/dev/null 2>&1; then
+            (cd "target/$TARGET/dist" && sha256sum "$LIB_NAME") > "dist-native/$PLATFORM/$LIB_NAME.sha256"
+          else
+            (cd "target/$TARGET/dist" && shasum -a 256 "$LIB_NAME") > "dist-native/$PLATFORM/$LIB_NAME.sha256"
+          fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: ryd-sdk-${{ matrix.jna_platform }}
-          path: dist-native/${{ matrix.jna_platform }}/${{ matrix.lib_name }}
+          name: ryd-sdk-${{ matrix.platform }}
+          path: dist-native/${{ matrix.platform }}/
           if-no-files-found: error
           retention-days: 1
 
@@ -82,22 +105,26 @@ jobs:
           cache-disabled: true
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: ryd-sdk-linux-x86-64
-          path: sdk/jvm/src/main/resources/linux-x86-64
+          name: ryd-sdk-linux-x86_64
+          path: sdk/jvm/build/native/linux-x86_64
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: ryd-sdk-linux-aarch64
-          path: sdk/jvm/src/main/resources/linux-aarch64
+          path: sdk/jvm/build/native/linux-aarch64
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: ryd-sdk-darwin-aarch64
-          path: sdk/jvm/src/main/resources/darwin-aarch64
+          name: ryd-sdk-macos-aarch64
+          path: sdk/jvm/build/native/macos-aarch64
       - name: Generate Kotlin bindings with uniffi-bindgen
         run: |
+          if ! command -v zstd >/dev/null 2>&1; then
+            sudo apt-get update && sudo apt-get install -y zstd
+          fi
+          zstd -d -f sdk/jvm/build/native/linux-x86_64/libryd_sdk.so.zst -o "$RUNNER_TEMP/libryd_sdk.so"
           mkdir -p sdk/jvm/src/generated/kotlin
           cargo run --locked -p ryd-sdk --bin uniffi-bindgen -- \
             generate \
-            --library sdk/jvm/src/main/resources/linux-x86-64/libryd_sdk.so \
+            --library "$RUNNER_TEMP/libryd_sdk.so" \
             --language kotlin \
             --out-dir sdk/jvm/src/generated/kotlin
       - name: Determine SDK version
