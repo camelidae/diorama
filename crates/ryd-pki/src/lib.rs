@@ -128,10 +128,13 @@ fn to_pkcs1_pem(pkcs8_pem: &str) -> Result<String, PkiError> {
     use pkcs8::der::Decode;
 
     let parsed_pem = pem::parse(pkcs8_pem).map_err(|_| PkiError::InvalidKey)?;
-    let pkcs8_doc =
-        pkcs8::PrivateKeyInfo::from_der(parsed_pem.contents()).map_err(|_| PkiError::InvalidKey)?;
+    let pkcs8_doc = pkcs8::PrivateKeyInfoRef::from_der(parsed_pem.contents())
+        .map_err(|_| PkiError::InvalidKey)?;
 
-    let pkcs1_pem = pem::encode(&pem::Pem::new("RSA PRIVATE KEY", pkcs8_doc.private_key));
+    let pkcs1_pem = pem::encode(&pem::Pem::new(
+        "RSA PRIVATE KEY",
+        pkcs8_doc.private_key.as_bytes(),
+    ));
     Ok(pkcs1_pem)
 }
 
@@ -276,7 +279,7 @@ pub fn validate_private_key_pem(bytes: &[u8]) -> Result<(), PkiError> {
             }
             let entry_pem = pem::encode(&entry);
             if KeyPair::from_pem(&entry_pem).is_err()
-                && pkcs8::PrivateKeyInfo::try_from(entry.contents()).is_err()
+                && pkcs8::PrivateKeyInfoRef::try_from(entry.contents()).is_err()
             {
                 return Err(PkiError::InvalidKey);
             }
