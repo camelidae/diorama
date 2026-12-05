@@ -4,9 +4,6 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
-import uniffi.ryd_sdk.defaultClusterConfig
-import uniffi.ryd_sdk.fullNodeClusterConfig
-import uniffi.ryd_sdk.startCluster
 import java.io.ByteArrayInputStream
 import java.net.URI
 import java.net.http.HttpClient
@@ -26,7 +23,8 @@ import javax.net.ssl.TrustManagerFactory
 class RydSdkTest {
     @Test
     fun startClusterServesTlsAndStopsIdempotently() {
-        val cluster = startCluster(defaultClusterConfig())
+        NativeLoader.ensureLoaded()
+        val cluster = RydSdk.startCluster(RydSdk.defaultClusterConfig())
         try {
             val apiServerUrl = cluster.apiServerUrl()
             assertTrue(
@@ -80,7 +78,7 @@ class RydSdkTest {
     @Test
     @EnabledIfEnvironmentVariable(named = "RYD_SDK_RUN_FULL_NODE_TEST", matches = "1")
     fun fullNodeRunsBusyboxPod() {
-        val cluster = startCluster(fullNodeClusterConfig())
+        val cluster = RydSdk.startCluster(RydSdk.fullNodeClusterConfig())
         try {
             val apiServerUrl = cluster.apiServerUrl()
             val sslContext = buildMutualTlsSslContext(cluster.caCertPem(), cluster.kubeconfigYaml())
