@@ -94,6 +94,8 @@ fn build_cri_registration(
 }
 
 #[cfg(target_os = "linux")]
+// Other target_os cfg branches (macOS and unsupported targets) return Err.
+#[allow(clippy::unnecessary_wraps)]
 fn build_cri_registration(
     _root_dir: &Path,
     cri_dir: &Path,
