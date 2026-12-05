@@ -14,10 +14,14 @@ repositories {
 
 dependencies {
     implementation("net.java.dev.jna:jna:5.15.0")
+    testImplementation("org.junit.jupiter:junit-jupiter:5.11.4")
+    testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }
 
 kotlin {
-    jvmToolchain(17)
+    compilerOptions {
+        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+    }
     sourceSets {
         main {
             kotlin.srcDir("src/generated/kotlin")
@@ -25,14 +29,17 @@ kotlin {
     }
 }
 
-sourceSets {
-    main {
-        resources.srcDir("src/main/resources")
-    }
+java {
+    sourceCompatibility = JavaVersion.VERSION_17
+    targetCompatibility = JavaVersion.VERSION_17
+    withSourcesJar()
 }
 
-java {
-    withSourcesJar()
+tasks.test {
+    useJUnitPlatform()
+    testLogging {
+        events("passed", "skipped", "failed")
+    }
 }
 
 publishing {
